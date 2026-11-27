@@ -34,7 +34,7 @@ func GlobalCommands() []globalCommand {
 	buscar := []commandOption{
 		opt("cod_materia", "Codigo de materia, por ejemplo 3.1.050", true, false),
 		opt("turno", "Turno a buscar", true, false), opt("ofrecimiento", "Tipo de ofrecimiento", true, false),
-		opt("dias", "Dias separados por coma: LU,MA,MI,JU,VI,SA", true, false),
+		opt("dias", "Dias separados por coma: LU,MA,MI,JU,VI,SA (vacio = todos)", false, false),
 		opt("sedes_excluidas", "Sedes a excluir, separadas por coma", false, false), opt("etiqueta", "Nombre corto para reconocer esta busqueda", false, false),
 		opt("periodo", "Listado: cuatrimestre, verano o MRI (por defecto cuatrimestre)", false, false),
 	}

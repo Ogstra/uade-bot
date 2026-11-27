@@ -23,6 +23,11 @@ type SearchForm struct {
 	Action        string
 	Fields        url.Values
 	MateriaNombre string
+	// Dias is what was actually submitted: the requested days, or, when none
+	// were requested, every day this listing's form offers. The response is
+	// verified and the vacancies filtered against this list, never against
+	// the raw request.
+	Dias []string
 }
 
 // BuildMateriaCatalogForm mirrors the WebForms __doPostBack used when the
@@ -103,7 +108,7 @@ func BuildSearchForm(html string, filters SearchFilters) (SearchForm, error) {
 	if err != nil {
 		return SearchForm{}, err
 	}
-	if filters.MateriaCodigo == "" || offeringValues[filters.Ofrecimiento] == "" || filters.Turno == "" || len(filters.Dias) == 0 {
+	if filters.MateriaCodigo == "" || offeringValues[filters.Ofrecimiento] == "" || filters.Turno == "" {
 		return SearchForm{}, errors.New("webforms filters invalid")
 	}
 
@@ -192,12 +197,21 @@ func BuildSearchForm(html string, filters SearchFilters) (SearchForm, error) {
 	fields.Set(materia.name, materia.value)
 	fields.Set(offeringName, offering)
 	fields.Set(turnoName, turnoValue)
+	// No days requested means every day this listing offers. Each listing
+	// has its own form, so "every day" is read from the form instead of
+	// assumed: naming a day the form lacks fails the whole search.
+	allDays := len(filters.Dias) == 0
+	var submitted []string
 	for day, suffix := range daySuffixes {
 		control := form.Find("input[id$=" + suffix + "], input[name$='$" + suffix + "']").First()
 		name, exists := control.Attr("name")
 		fields.Del(name)
-		if contains(filters.Dias, day) {
-			if !exists || name == "" {
+		present := exists && name != ""
+		if allDays && !present {
+			continue
+		}
+		if allDays || contains(filters.Dias, day) {
+			if !present {
 				return SearchForm{}, errors.New("webforms day control missing")
 			}
 			value, ok := control.Attr("value")
@@ -205,14 +219,18 @@ func BuildSearchForm(html string, filters SearchFilters) (SearchForm, error) {
 				value = "on"
 			}
 			fields.Set(name, value)
+			submitted = append(submitted, day)
 		}
+	}
+	if len(submitted) == 0 {
+		return SearchForm{}, errors.New("webforms day control missing")
 	}
 	if name, ok := submit.Attr("name"); ok && name != "" {
 		value, _ := submit.Attr("value")
 		fields.Set(name, value)
 	}
 	action, _ := form.Attr("action")
-	return SearchForm{Action: action, Fields: fields, MateriaNombre: materia.title}, nil
+	return SearchForm{Action: action, Fields: fields, MateriaNombre: materia.title, Dias: submitted}, nil
 }
 
 // NormalizeMateriaName removes the specific evaluation-instance suffix UADE

@@ -93,6 +93,9 @@ func (c *Client) Search(ctx context.Context, startURL, username, password string
 		}
 		verifiedHTML = applyDelta(catalog, searchForm.Fields, parsed)
 	}
+	// Verify and filter against the days actually submitted, which differ
+	// from the request when "every day" was resolved from the form.
+	filters.Dias = searchForm.Dias
 	if !VerifyReflectedSearch(verifiedHTML, filters) {
 		return Outcome{Code: OutcomeTransientErr, Reason: "postback mismatch"}
 	}

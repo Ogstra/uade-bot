@@ -387,3 +387,58 @@ func TestBuscarDoesNotBlockWhenTurnosCannotBeChecked(t *testing.T) {
 		})
 	}
 }
+
+func buscarSinDias(user, dias string, withDias bool) map[string]any {
+	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}}
+	if withDias {
+		options = append(options, map[string]any{"name": "dias", "value": dias})
+	}
+	return command(user, "buscar", "0", options)
+}
+
+// Leaving days out searches every day the listing offers; it is stored as
+// "no day filter" and resolved against each listing's own form at search time.
+func TestBuscarWithoutDaysSearchesEveryDay(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "dias-owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { return "ALGEBRA", nil }
+
+	out := dispatchJSON(t, d, buscarSinDias("dias-owner", "", false))
+
+	if !strings.Contains(responseContent(out), "Todos") {
+		t.Fatalf("summary = %q, want it to say every day", responseContent(out))
+	}
+	var raw string
+	if err := d.DB.QueryRow(`SELECT filtros_json FROM jobs WHERE discord_user_id=?`, "dias-owner").Scan(&raw); err != nil {
+		t.Fatalf("search not created: %v", err)
+	}
+	if got := parseJobFilters(raw).Dias; len(got) != 0 {
+		t.Fatalf("stored days = %v, want none (every day, resolved per listing)", got)
+	}
+}
+
+// Writing something that is not a day is still a mistake, not "every day".
+func TestBuscarRejectsDaysThatAreNotDays(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "dias-bad", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { return "ALGEBRA", nil }
+
+	out := dispatchJSON(t, d, buscarSinDias("dias-bad", "XX,YY", true))
+
+	if !strings.Contains(responseContent(out), "LU, MA, MI") || jobCount(t, d, "dias-bad") != 0 {
+		t.Fatalf("reply = %q jobs = %d, want a refusal", responseContent(out), jobCount(t, d, "dias-bad"))
+	}
+}
+
+func TestBuscarDaysOptionIsOptional(t *testing.T) {
+	for _, c := range GlobalCommands() {
+		if c.Name != "buscar" {
+			continue
+		}
+		for _, o := range c.Options {
+			if o["name"] == "dias" && o["required"] != false {
+				t.Fatalf("dias required = %v, want optional", o["required"])
+			}
+		}
+	}
+}

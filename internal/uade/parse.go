@@ -61,7 +61,9 @@ func FilterVacancies(rows []Vacancy, excludedSedes, requestedDays []string) []Va
 		if excluded[row.Sede] || row.Cupos <= 0 {
 			continue
 		}
-		overlap := false
+		// No days means no day filter: an empty list must never discard
+		// every vacancy.
+		overlap := len(wanted) == 0
 		for _, d := range strings.Split(row.Dias, ",") {
 			if wanted[d] {
 				overlap = true

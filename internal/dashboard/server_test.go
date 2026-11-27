@@ -723,3 +723,16 @@ func TestDashboardRefreshFormatsAndPatchesEveryTimestampInPlace(t *testing.T) {
 		t.Fatal("refresh replaces dashboard root")
 	}
 }
+
+// A search without days covers every day; the dashboard says so instead of
+// leaving the field blank.
+func TestDashboardShowsEveryDayForASearchWithoutDays(t *testing.T) {
+	var out strings.Builder
+	view := dashboardView{Snapshot: Snapshot{Accounts: []Account{{DiscordUserID: "u", Jobs: []Job{{JobID: 1, Filters: Filters{Dias: []string{}}}}}}}}
+	if err := dashboardTemplate.Execute(&out, view); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "<dt>Días</dt><dd>Todos</dd>") {
+		t.Fatal("days field not rendered as Todos")
+	}
+}

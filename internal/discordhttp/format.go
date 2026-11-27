@@ -217,6 +217,15 @@ func truncateAdminList(lines []string) string {
 	return fmt.Sprintf("%s\n_...y %d mas (no entran en un solo mensaje)._", truncated.String(), len(lines)-shown)
 }
 
+// diasLabel shows a search's days. No days means every day the listing
+// offers, resolved against its own form at search time.
+func diasLabel(dias []string, sep string) string {
+	if len(dias) == 0 {
+		return "Todos"
+	}
+	return strings.Join(dias, sep)
+}
+
 // validDias is the fixed whitelist of day codes /buscar accepts.
 var validDias = map[string]bool{"LU": true, "MA": true, "MI": true, "JU": true, "VI": true, "SA": true}
 
@@ -242,7 +251,7 @@ func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento
 	if materiaNombre != "" {
 		block += fmt.Sprintf(" - %s", materiaNombre)
 	}
-	block += fmt.Sprintf("\n**Turno:** %s\n**Ofrecimiento:** %s\n**Dias:** %s", turno, ofrecimiento, strings.Join(dias, ", "))
+	block += fmt.Sprintf("\n**Turno:** %s\n**Ofrecimiento:** %s\n**Dias:** %s", turno, ofrecimiento, diasLabel(dias, ", "))
 	if len(sedes) > 0 {
 		block += fmt.Sprintf("\n**Sedes excluidas:** %s", strings.Join(sedes, ", "))
 	}

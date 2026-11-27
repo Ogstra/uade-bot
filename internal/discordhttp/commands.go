@@ -590,9 +590,12 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	if !materiaPattern.MatchString(code) {
 		return card(cardWarning, "El código de materia no es válido (ejemplo: 3.1.050)."), nil
 	}
-	dias := filterValidDias(stringOption(options, "dias"))
-	if len(dias) == 0 {
-		return card(cardWarning, "Los dias tienen que ser alguno de LU, MA, MI, JU, VI, SA."), nil
+	// No days means every day the listing offers. Writing something that is
+	// not a day is still a mistake, so only an empty field means "all".
+	rawDias := strings.TrimSpace(stringOption(options, "dias"))
+	dias := filterValidDias(rawDias)
+	if rawDias != "" && len(dias) == 0 {
+		return card(cardWarning, "Los dias tienen que ser alguno de LU, MA, MI, JU, VI, SA, o dejalo vacío para buscar en todos."), nil
 	}
 	turno := stringOption(options, "turno")
 	ofrecimiento := stringOption(options, "ofrecimiento")
@@ -802,9 +805,9 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 				identity = label + " - " + materia
 			}
 			status := formatJobStatusText(job.status, sql.NullString{})
-			lines = append(lines, fmt.Sprintf("**#%d** %s · %s · %s %s · %s · %s · %s", job.id, d.adminIdentity(job.guildID.String, job.owner), identity, filters.Turno, strings.Join(filters.Dias, "/"), status, formatJobLocation(job.guildID, job.channelID), lastOutcome))
+			lines = append(lines, fmt.Sprintf("**#%d** %s · %s · %s %s · %s · %s · %s", job.id, d.adminIdentity(job.guildID.String, job.owner), identity, filters.Turno, diasLabel(filters.Dias, "/"), status, formatJobLocation(job.guildID, job.channelID), lastOutcome))
 		} else {
-			block := fmt.Sprintf("**%s**\n**Materia:** %s\n**Turno:** %s\n**Dias:** %s\n", label, materia, filters.Turno, strings.Join(filters.Dias, ", "))
+			block := fmt.Sprintf("**%s**\n**Materia:** %s\n**Turno:** %s\n**Dias:** %s\n", label, materia, filters.Turno, diasLabel(filters.Dias, ", "))
 			if len(filters.SedesExcluidas) > 0 {
 				block += fmt.Sprintf("**Sedes excluidas:** %s\n", strings.Join(filters.SedesExcluidas, ", "))
 			}
