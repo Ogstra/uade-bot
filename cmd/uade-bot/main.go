@@ -136,8 +136,9 @@ func main() {
 			SuperAdminID: os.Getenv("UADE_SUPER_ADMIN_ID"),
 			OnJobCreated: runtime.JobCreated, PrepareAccount: runtime.PrepareAccount,
 			OnAccountActivated: runtime.AccountActivated, OnJobsChanged: runtime.JobsChanged,
-			ResolveMateria: runtime.ResolveMateria,
-			DBPath:         path,
+			ResolveMateria:    runtime.ResolveMateria,
+			TurnosDisponibles: runtime.TurnosDisponibles,
+			DBPath:            path,
 		}
 		dispatcher = wireGatewayIdentity(dispatcher, gatewayProjection)
 		notifier := discordrest.New(token)

@@ -117,8 +117,11 @@ type CommandDispatcher struct {
 	SendChannel        func(channelID, content string) error
 	// ResolveMateria(ctx, userID, code, periodo) looks the materia up in the
 	// catalog of the given period ("verano" or "cuatrimestre").
-	ResolveMateria   func(context.Context, string, string, string) (string, error)
-	IdentityResolver IdentityResolver
+	ResolveMateria func(context.Context, string, string, string) (string, error)
+	// TurnosDisponibles(ctx, userID, periodo) returns the turnos the listing
+	// offers, read from its own form. Nil skips the check.
+	TurnosDisponibles func(context.Context, string, string) ([]string, error)
+	IdentityResolver  IdentityResolver
 	// DBPath is the resolved UADE_DB_PATH (see cmd/uade-bot/main.go), used to
 	// measure the SQLite file's size for /admin-stats via sysStats.
 	DBPath string
@@ -627,6 +630,9 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	} else if existing != "" {
 		return message(duplicateSearchMessage(code, periodo, existing)), nil
 	}
+	if refused, ok := d.checkTurno(ctx, userID, turno, periodo); !ok {
+		return refused, nil
+	}
 	materiaName, resolveErr := d.resolveMateriaName(ctx, userID, code, periodo)
 	if resolveErr != nil {
 		if errors.Is(resolveErr, sso.ErrPeriodClosed) {
@@ -676,6 +682,31 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 // summer catalog, otherwise a code cached from a regular-term search would
 // create a summer search for a materia not taught in summer, which then
 // fails silently on every poll.
+// checkTurno refuses a turno the listing does not offer. The search form is
+// built by matching the turno against that listing's combo, so a turno it
+// does not offer would make every later poll fail silently (search_failed);
+// refusing it here is the only point where someone is there to be told.
+//
+// Not being able to check is not the same as the turno not existing: a
+// network failure, or a form that did not render, lets the search through.
+func (d CommandDispatcher) checkTurno(ctx context.Context, userID, turno, periodo string) (InteractionResponse, bool) {
+	if d.TurnosDisponibles == nil {
+		return InteractionResponse{}, true
+	}
+	listing := sso.ParsePeriodo(periodo)
+	offered, err := d.TurnosDisponibles(ctx, userID, string(listing))
+	if errors.Is(err, sso.ErrPeriodClosed) {
+		return card(cardWarning, fmt.Sprintf("UADE no tiene abierta la inscripción de %s en este momento, así que no pude validar la materia. No creé la búsqueda.", listing.Label())), false
+	}
+	if err != nil || len(offered) == 0 {
+		return InteractionResponse{}, true
+	}
+	if uade.TurnoOffered(offered, turno) {
+		return InteractionResponse{}, true
+	}
+	return card(cardWarning, fmt.Sprintf("El turno **%s** no existe en el listado de %s. Turnos disponibles: %s. No creé la búsqueda.", turno, listing.Label(), strings.Join(offered, ", "))), false
+}
+
 func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code, periodo string) (string, error) {
 	var cached string
 	var err error = sql.ErrNoRows

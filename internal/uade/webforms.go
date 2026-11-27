@@ -171,10 +171,10 @@ func BuildSearchForm(html string, filters SearchFilters) (SearchForm, error) {
 	}
 
 	var turnoName, turnoValue string
-	form.Find("select[id$=cboTurno], select[name$='$cboTurno'], select#turno").First().Each(func(_ int, s *goquery.Selection) {
+	form.Find(turnoSelectSelector).First().Each(func(_ int, s *goquery.Selection) {
 		turnoName, _ = s.Attr("name")
 		s.Find("option").Each(func(_ int, option *goquery.Selection) {
-			if strings.EqualFold(strings.TrimSpace(option.Text()), strings.TrimSpace(filters.Turno)) {
+			if turnoMatches(option.Text(), filters.Turno) {
 				turnoValue, _ = option.Attr("value")
 			}
 		})

@@ -38,6 +38,9 @@ type Runtime struct {
 	// real UADE/Microsoft host; production wiring defaults it to sso.Relink.
 	relink          func(ctx context.Context, client *http.Client, portalURL, user, password string) (sso.Result, error)
 	catalogResolver func(context.Context, credentialcrypto.Credentials, string) (string, error)
+	// turnosFetcher reads a listing's turno combo. Injectable like
+	// catalogResolver; production wiring defaults it to fetchTurnos.
+	turnosFetcher func(context.Context, credentialcrypto.Credentials) ([]string, error)
 
 	// closedPeriods remembers, per account and period, until when a relink
 	// found enrollment open for another period but not this one. Searches
@@ -402,30 +405,68 @@ func NewRuntime(parent context.Context, db *sql.DB, masterKey, discordToken, sso
 // ResolveMateria decrypts the account credentials and performs the bounded
 // UADE catalog lookup used by /buscar before the job becomes scheduler-visible.
 func (r *Runtime) ResolveMateria(ctx context.Context, account, code, periodo string) (string, error) {
-	var encrypted credentialcrypto.Ciphertext
-	if err := r.DB.QueryRowContext(ctx, `SELECT ciphertext,iv,auth_tag FROM credentials WHERE discord_user_id=?`, account).Scan(&encrypted.Ciphertext, &encrypted.IV, &encrypted.AuthTag); err != nil {
-		return "", err
-	}
-	credentials, err := credentialcrypto.Decrypt(r.MasterKey, account, encrypted)
+	credentials, err := r.listingCredentials(ctx, account, periodo)
 	if err != nil {
 		return "", err
 	}
-	selected := sso.ParsePeriodo(periodo)
-	if _, err = parseStartURL(credentials.StartURLFor(string(selected))); err != nil {
-		healed, healErr := r.healStartURL(ctx, account, credentials, selected)
-		if healErr != nil {
-			return "", healErr
-		}
-		credentials.SetStartURL(string(selected), healed)
-	}
-	// The catalog lookup always reads UADEStartURL; point it at the
-	// requested period's listing.
-	credentials.UADEStartURL = credentials.StartURLFor(string(selected))
 	resolver := r.catalogResolver
 	if resolver == nil {
 		resolver = r.resolveMateriaCatalog
 	}
 	return resolver(ctx, credentials, code)
+}
+
+// TurnosDisponibles returns the turnos the account's listing for periodo
+// offers, read from that listing's own form. /buscar checks the requested
+// turno against it, because a turno the combo does not offer makes every
+// later poll fail to build the search form -- silently, as search_failed.
+func (r *Runtime) TurnosDisponibles(ctx context.Context, account, periodo string) ([]string, error) {
+	credentials, err := r.listingCredentials(ctx, account, periodo)
+	if err != nil {
+		return nil, err
+	}
+	fetch := r.turnosFetcher
+	if fetch == nil {
+		fetch = r.fetchTurnos
+	}
+	return fetch(ctx, credentials)
+}
+
+// listingCredentials decrypts the account's credentials and points
+// UADEStartURL at periodo's listing, relinking first when that listing has
+// no usable link stored. Both the catalog lookup and the turno lookup read
+// UADEStartURL, so they always see the listing that was asked for.
+func (r *Runtime) listingCredentials(ctx context.Context, account, periodo string) (credentialcrypto.Credentials, error) {
+	var encrypted credentialcrypto.Ciphertext
+	if err := r.DB.QueryRowContext(ctx, `SELECT ciphertext,iv,auth_tag FROM credentials WHERE discord_user_id=?`, account).Scan(&encrypted.Ciphertext, &encrypted.IV, &encrypted.AuthTag); err != nil {
+		return credentialcrypto.Credentials{}, err
+	}
+	credentials, err := credentialcrypto.Decrypt(r.MasterKey, account, encrypted)
+	if err != nil {
+		return credentialcrypto.Credentials{}, err
+	}
+	selected := sso.ParsePeriodo(periodo)
+	if _, err = parseStartURL(credentials.StartURLFor(string(selected))); err != nil {
+		healed, healErr := r.healStartURL(ctx, account, credentials, selected)
+		if healErr != nil {
+			return credentialcrypto.Credentials{}, healErr
+		}
+		credentials.SetStartURL(string(selected), healed)
+	}
+	credentials.UADEStartURL = credentials.StartURLFor(string(selected))
+	return credentials, nil
+}
+
+func (r *Runtime) fetchTurnos(ctx context.Context, credentials credentialcrypto.Credentials) ([]string, error) {
+	start, err := parseStartURL(credentials.UADEStartURL)
+	if err != nil {
+		return nil, err
+	}
+	client, err := uade.NewClient(start.Scheme + "://" + start.Host)
+	if err != nil {
+		return nil, err
+	}
+	return client.Turnos(ctx, credentials.UADEStartURL, credentials.UADEUsername, credentials.UADEPassword)
 }
 
 func (r *Runtime) resolveMateriaCatalog(ctx context.Context, credentials credentialcrypto.Credentials, code string) (string, error) {

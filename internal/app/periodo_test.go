@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -163,5 +164,61 @@ func TestRelinkStoresTheMRILinkToo(t *testing.T) {
 	}
 	if stored.UADEStartURL != validStartURL {
 		t.Fatalf("regular link = %q, want it untouched", stored.UADEStartURL)
+	}
+}
+
+// Turnos are read from the requested listing's own form, through the same
+// credentials ResolveMateria uses -- so the summer search checks the summer
+// combo, not the regular term's.
+func TestTurnosDisponiblesReadsTheRequestedListing(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	const account = "user-turnos"
+	seedRuntimeAccount(t, db, account, "u", "p", validStartURL)
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	runtime.relink = func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoVerano: veranoStartURL}}, nil
+	}
+	var fetchedFrom string
+	runtime.turnosFetcher = func(_ context.Context, creds credentialcrypto.Credentials) ([]string, error) {
+		fetchedFrom = creds.UADEStartURL
+		return []string{"MAÑANA", "NOCHE"}, nil
+	}
+
+	got, err := runtime.TurnosDisponibles(context.Background(), account, "verano")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetchedFrom != veranoStartURL {
+		t.Fatalf("turnos read from %q, want the summer listing %q", fetchedFrom, veranoStartURL)
+	}
+	if len(got) != 2 || got[0] != "MAÑANA" {
+		t.Fatalf("turnos = %v", got)
+	}
+}
+
+func TestTurnosDisponiblesReportsAClosedListing(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	const account = "user-turnos-closed"
+	seedRuntimeAccount(t, db, account, "u", "p", validStartURL)
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	runtime.relink = func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoCuatrimestre: validStartURL}}, nil
+	}
+	runtime.turnosFetcher = func(context.Context, credentialcrypto.Credentials) ([]string, error) {
+		t.Fatal("fetched turnos from a listing that is not open")
+		return nil, nil
+	}
+
+	if _, err := runtime.TurnosDisponibles(context.Background(), account, "verano"); !errors.Is(err, sso.ErrPeriodClosed) {
+		t.Fatalf("err = %v, want ErrPeriodClosed", err)
 	}
 }

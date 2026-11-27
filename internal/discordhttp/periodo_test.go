@@ -2,6 +2,7 @@ package discordhttp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -303,5 +304,86 @@ func TestManualMRILinkIsStoredAsTheMRILink(t *testing.T) {
 	creds, _ := d.readCredentials(context.Background(), "m3")
 	if creds.UADEStartURLMRI != mriLink || creds.UADEStartURL != oldCuatriLink {
 		t.Fatalf("mri=%q cuatri=%q", creds.UADEStartURLMRI, creds.UADEStartURL)
+	}
+}
+
+func turnosDispatcher(t *testing.T, user string, turnos []string, err error) (CommandDispatcher, *int) {
+	t.Helper()
+	d := testDispatcher(t)
+	seedCredentials(t, d, user, "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	resolved := 0
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { resolved++; return "ALGEBRA", nil }
+	d.TurnosDisponibles = func(context.Context, string, string) ([]string, error) { return turnos, err }
+	return d, &resolved
+}
+
+func jobCount(t *testing.T, d CommandDispatcher, user string) int {
+	t.Helper()
+	var n int
+	if err := d.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE discord_user_id=?`, user).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A turno the listing does not offer is refused up front, naming the ones it
+// does. Before, the search was created and failed silently on every poll.
+func TestBuscarRefusesATurnoTheListingDoesNotOffer(t *testing.T) {
+	d, resolved := turnosDispatcher(t, "t1", []string{"MAÑANA", "NOCHE"}, nil)
+	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Intensivo"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}, {"name": "periodo", "value": "verano"}}
+
+	text := responseContent(dispatchJSON(t, d, command("t1", "buscar", "0", options)))
+
+	for _, want := range []string{"Intensivo", "Verano", "MAÑANA", "NOCHE"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("reply %q does not mention %q", text, want)
+		}
+	}
+	if jobCount(t, d, "t1") != 0 {
+		t.Fatal("search created with a turno the listing does not offer")
+	}
+	if *resolved != 0 {
+		t.Fatal("looked the materia up for a search that is refused anyway")
+	}
+}
+
+// Accepted the way the search form will select it: "Noche" is NOCHE.
+func TestBuscarAcceptsAnOfferedTurnoRegardlessOfCase(t *testing.T) {
+	d, _ := turnosDispatcher(t, "t2", []string{"MAÑANA", "NOCHE"}, nil)
+
+	dispatchJSON(t, d, buscarIn("t2", "3.1.050", "verano")) // turno Noche
+
+	if jobCount(t, d, "t2") != 1 {
+		t.Fatal("offered turno refused")
+	}
+}
+
+func TestBuscarReportsAClosedListingWhenCheckingTurnos(t *testing.T) {
+	d, _ := turnosDispatcher(t, "t3", nil, sso.ErrPeriodClosed)
+
+	text := responseContent(dispatchJSON(t, d, buscarIn("t3", "3.1.050", "mri")))
+
+	if !strings.Contains(text, "inscripción de MRI") || jobCount(t, d, "t3") != 0 {
+		t.Fatalf("reply = %q jobs = %d, want the closed-listing warning and no search", text, jobCount(t, d, "t3"))
+	}
+}
+
+// Not being able to check is not the same as the turno not existing: a
+// network failure or a form that did not render must not block the search.
+func TestBuscarDoesNotBlockWhenTurnosCannotBeChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		turnos []string
+		err    error
+	}{
+		"network failure":   {nil, errors.New("dial tcp: timeout")},
+		"form not rendered": {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, _ := turnosDispatcher(t, "t4", tc.turnos, tc.err)
+			dispatchJSON(t, d, buscarIn("t4", "3.1.050", "verano"))
+			if jobCount(t, d, "t4") != 1 {
+				t.Fatal("search blocked because turnos could not be checked")
+			}
+		})
 	}
 }
