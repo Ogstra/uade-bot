@@ -124,8 +124,8 @@ func TestProbeFailuresNeverLeakTheLink(t *testing.T) {
 
 	out := runProbe(t, probeDB(t), dead)
 
-	if !strings.Contains(out, "error de red") {
-		t.Fatalf("network failure not reported:\n%s", out)
+	if !strings.Contains(out, "conexión rechazada") {
+		t.Fatalf("refused connection not reported as such:\n%s", out)
 	}
 	assertNoSecrets(t, out)
 }
@@ -172,5 +172,32 @@ func TestProbeTellsAMissingAccountFromAnUnreadableDatabase(t *testing.T) {
 	runProbeAuth([]string{probeUser}, deps, &out)
 	if !strings.Contains(out.String(), "no pude leer la base") {
 		t.Fatalf("unreadable database: %q", out.String())
+	}
+}
+
+// The suspected production case: authenticated, the portal sends the client
+// to another host. The probe names the host (not secret) and never the path
+// or query (which carry param=).
+func TestProbeNamesTheHostOfARefusedRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, "https://otro.uade.edu.ar/Login.aspx?param="+probeParam, http.StatusFound)
+	}))
+	defer server.Close()
+
+	out := runProbe(t, probeDB(t), relinkTo(server))
+
+	if !strings.Contains(out, "redirige a https://otro.uade.edu.ar") {
+		t.Fatalf("redirect target not named:\n%s", out)
+	}
+	if !strings.Contains(out, "NECESITA LA CONTRASEÑA") || !strings.Contains(out, "OJO") {
+		t.Fatalf("verdicts missing:\n%s", out)
+	}
+	assertNoSecrets(t, out)
+	if strings.Contains(out, "Login.aspx") {
+		t.Fatalf("redirect path leaked:\n%s", out)
 	}
 }

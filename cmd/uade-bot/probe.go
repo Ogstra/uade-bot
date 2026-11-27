@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	credentialcrypto "github.com/Ogstra/uade-bot/internal/crypto"
@@ -117,70 +120,94 @@ func runProbeAuth(args []string, deps probeDeps, out io.Writer) int {
 	}
 	fmt.Fprintf(out, "listados abiertos: %s\n", strings.Join(open, ", "))
 
-	periodo := sso.ParsePeriodo(listado)
-	startURL := result.For(periodo)
-	if listado == "" {
+	var targets []sso.Periodo
+	switch strings.ToLower(listado) {
+	case "todos":
 		for _, p := range sso.Periodos {
-			if startURL = result.For(p); startURL != "" {
-				periodo = p
+			if result.For(p) != "" {
+				targets = append(targets, p)
+			}
+		}
+	case "":
+		for _, p := range sso.Periodos {
+			if result.For(p) != "" {
+				targets = []sso.Periodo{p}
 				break
 			}
 		}
+	default:
+		targets = []sso.Periodo{sso.ParsePeriodo(listado)}
 	}
-	if startURL == "" {
-		fmt.Fprintf(out, "el listado %s no está abierto\n", periodo.Label())
+	if len(targets) == 0 || result.For(targets[0]) == "" {
+		fmt.Fprintf(out, "el listado %s no está abierto\n", sso.ParsePeriodo(listado).Label())
 		return 1
 	}
-	fmt.Fprintf(out, "probando el listado: %s\n", periodo.Label())
 
-	withPassword := probeListing(ctx, out, "== 2. CON contraseña (Basic auth)", startURL, creds, materia, false)
-	withoutPassword := probeListing(ctx, out, "== 3. SIN contraseña (solo el link)", startURL, creds, materia, true)
+	for _, periodo := range targets {
+		startURL := result.For(periodo)
+		fmt.Fprintf(out, "\n#### listado: %s\n", periodo.Label())
+		with := probeListing(ctx, out, "== CON contraseña (Basic auth)", startURL, creds, materia, false)
+		without := probeListing(ctx, out, "== SIN contraseña (solo el link)", startURL, creds, materia, true)
 
-	fmt.Fprintln(out, "== veredicto")
-	switch {
-	case !withPassword:
-		fmt.Fprintln(out, "inconcluso: tampoco funcionó con contraseña, así que la prueba no dice nada")
-	case withoutPassword:
-		fmt.Fprintln(out, "el portal FUNCIONA SIN CONTRASEÑA con un link válido")
-	default:
-		fmt.Fprintln(out, "el portal NECESITA LA CONTRASEÑA: con solo el link no anda")
+		fmt.Fprintln(out, "== veredicto")
+		switch {
+		case without.ok:
+			fmt.Fprintln(out, "el portal FUNCIONA SIN CONTRASEÑA con un link válido")
+		case without.authRejected:
+			// A 401 to an unauthenticated request is conclusive on its own:
+			// the site challenges for credentials before looking at the link.
+			fmt.Fprintln(out, "el portal NECESITA LA CONTRASEÑA: sin ella responde 401 y pide credenciales")
+		default:
+			fmt.Fprintln(out, "inconcluso sobre la contraseña: sin ella falló por otra razón")
+		}
+		if !with.ok {
+			fmt.Fprintln(out, "OJO: con contraseña tampoco anduvo. Las búsquedas del bot en este listado probablemente estén fallando igual.")
+		}
 	}
 	return 0
+}
+
+type probeOutcome struct {
+	ok           bool
+	authRejected bool
 }
 
 // probeListing opens the listing's form and, when a materia is given, runs a
 // full search. A fresh client per call: the no-password run must not ride on
 // cookies the password run obtained.
-func probeListing(ctx context.Context, out io.Writer, title, startURL string, creds credentialcrypto.Credentials, materia string, skipAuth bool) bool {
+func probeListing(ctx context.Context, out io.Writer, title, startURL string, creds credentialcrypto.Credentials, materia string, skipAuth bool) probeOutcome {
 	fmt.Fprintln(out, title)
 	start, err := url.Parse(startURL)
 	if err != nil {
 		fmt.Fprintln(out, "link inválido")
-		return false
+		return probeOutcome{}
 	}
+	fmt.Fprintf(out, "host del listado: %s\n", start.Host)
 	client, err := uade.NewClient(start.Scheme + "://" + start.Host)
 	if err != nil {
 		fmt.Fprintln(out, "no pude preparar el cliente")
-		return false
+		return probeOutcome{}
 	}
 	client.SkipBasicAuth = skipAuth
+	began := time.Now()
 	html, err := client.Fetch(ctx, startURL, creds.UADEUsername, creds.UADEPassword)
+	elapsed := time.Since(began).Round(time.Millisecond)
 	if err != nil {
-		fmt.Fprintf(out, "formulario: %s\n", describeFetchErr(err))
-		return false
+		fmt.Fprintf(out, "formulario: %s (%v)\n", describeFetchErr(err), elapsed)
+		return probeOutcome{authRejected: errors.Is(err, uade.ErrAuth)}
 	}
 	turnos := uade.ParseTurnos(html)
 	if len(turnos) == 0 {
-		fmt.Fprintln(out, "formulario: la página cargó pero sin el formulario de búsqueda")
-		return false
+		fmt.Fprintf(out, "formulario: la página cargó pero sin el formulario de búsqueda (%v)\n", elapsed)
+		return probeOutcome{}
 	}
-	fmt.Fprintf(out, "formulario: OK, turnos %s\n", strings.Join(turnos, ", "))
+	fmt.Fprintf(out, "formulario: OK, turnos %s (%v)\n", strings.Join(turnos, ", "), elapsed)
 	if materia == "" {
-		return true
+		return probeOutcome{ok: true}
 	}
 	outcome := (&probeSearcher{client}).search(ctx, startURL, creds, materia, turnos[0])
 	fmt.Fprintf(out, "búsqueda de %s: %s\n", materia, outcome)
-	return outcome == string(uade.OutcomeFound) || outcome == string(uade.OutcomeNoVacancies)
+	return probeOutcome{ok: outcome == string(uade.OutcomeFound) || outcome == string(uade.OutcomeNoVacancies)}
 }
 
 type probeSearcher struct{ client *uade.Client }
@@ -193,16 +220,42 @@ func (p *probeSearcher) search(ctx context.Context, startURL string, creds crede
 // describeFetchErr names the failure without its text: a transport error from
 // net/http embeds the full request URL, which carries the start URL's param=.
 func describeFetchErr(err error) string {
+	var redirect *uade.RedirectError
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var timeout interface{ Timeout() bool }
 	switch {
 	case errors.Is(err, uade.ErrAuth):
 		return "rechazado por el portal (401/403): pide credenciales"
 	case errors.Is(err, uade.ErrRateLimit):
 		return "limitado por el portal (429)"
 	case errors.Is(err, uade.ErrTransient):
-		return "el portal respondió con error"
+		return "el portal respondió con error (" + statusOf(err) + ")"
+	case errors.As(err, &redirect):
+		// Host and scheme only: the path and query can carry param=.
+		return "el portal redirige a " + redirect.Scheme + "://" + redirect.Host + " y el cliente no lo sigue (" + redirect.Reason + ")"
+	case errors.As(err, &timeout) && timeout.Timeout(), errors.Is(err, context.DeadlineExceeded):
+		return "timeout: el portal no respondió a tiempo"
+	case errors.As(err, &dns):
+		return "no se pudo resolver el host"
+	case errors.As(err, &cert):
+		return "error de certificado TLS"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "conexión rechazada"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "el portal cortó la conexión"
 	default:
 		return "error de red"
 	}
+}
+
+// statusOf keeps just the "status NNN" part of an ErrTransient message.
+func statusOf(err error) string {
+	text := err.Error()
+	if i := strings.LastIndex(text, "status "); i >= 0 {
+		return text[i:]
+	}
+	return "sin código"
 }
 
 func describeRelinkErr(err error) string {

@@ -39,13 +39,24 @@ func NewClient(baseURL string) (*Client, error) {
 	origin := base.Scheme + "://" + base.Host
 	return &Client{HTTP: &http.Client{Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme+"://"+req.URL.Host != origin || (len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https") {
-			return errors.New("uade redirect outside allowed origin")
+			return &RedirectError{Host: req.URL.Hostname(), Scheme: req.URL.Scheme, Reason: "outside allowed origin"}
 		}
 		if len(via) >= 5 {
-			return errors.New("too many uade redirects")
+			return &RedirectError{Host: req.URL.Hostname(), Scheme: req.URL.Scheme, Reason: "too many redirects"}
 		}
 		return nil
 	}}, BaseURL: strings.TrimRight(baseURL, "/"), AllowedOrigin: origin, MaxBodyBytes: 300_000}, nil
+}
+
+// RedirectError is a redirect the client refused to follow. It carries only
+// the target's scheme and host: the path and query can hold the start URL's
+// param=, which is a session credential.
+type RedirectError struct {
+	Host, Scheme, Reason string
+}
+
+func (e *RedirectError) Error() string {
+	return "uade redirect refused (" + e.Reason + ") to " + e.Scheme + "://" + e.Host
 }
 
 func (c *Client) Fetch(ctx context.Context, path, username, password string) (string, error) {
