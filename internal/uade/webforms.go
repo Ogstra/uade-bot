@@ -202,7 +202,8 @@ func BuildSearchForm(html string, filters SearchFilters) (SearchForm, error) {
 	// assumed: naming a day the form lacks fails the whole search.
 	allDays := len(filters.Dias) == 0
 	var submitted []string
-	for day, suffix := range daySuffixes {
+	for _, day := range weekDays {
+		suffix := daySuffixes[day]
 		control := form.Find("input[id$=" + suffix + "], input[name$='$" + suffix + "']").First()
 		name, exists := control.Attr("name")
 		fields.Del(name)

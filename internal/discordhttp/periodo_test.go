@@ -23,7 +23,7 @@ func TestBuscarVeranoStoresPeriodoAndResolvesInVeranoCatalog(t *testing.T) {
 	if gotPeriodo != "verano" {
 		t.Fatalf("ResolveMateria periodo = %q, want verano", gotPeriodo)
 	}
-	if !strings.Contains(responseContent(out), "**Periodo:** Verano") {
+	if !strings.Contains(responseContent(out), "**Listado:** Verano") {
 		t.Fatalf("summary without periodo: %q", responseContent(out))
 	}
 	var raw string
@@ -278,7 +278,7 @@ func TestBuscarMRIStoresTheListingAndResolvesInItsCatalog(t *testing.T) {
 	if gotPeriodo != "mri" {
 		t.Fatalf("catalog lookup periodo = %q, want mri", gotPeriodo)
 	}
-	if !strings.Contains(responseContent(out), "**Periodo:** MRI") {
+	if !strings.Contains(responseContent(out), "**Listado:** MRI") {
 		t.Fatalf("summary = %q", responseContent(out))
 	}
 	var stored string

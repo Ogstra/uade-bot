@@ -15,6 +15,11 @@ type ParseResult struct {
 
 var dayMarkers = map[string]string{"LU": "hiddenLU", "MA": "hiddenMA", "MI": "hiddenMI", "JU": "hiddenJU", "VI": "hiddenVI", "SA": "hiddenSA"}
 
+// weekDays is the order days are read and shown in. The day maps are for
+// lookup only: Go randomizes map iteration, which made an alert list a
+// Monday-to-Friday course as "JU, VI, LU, MA, MI".
+var weekDays = []string{"LU", "MA", "MI", "JU", "VI", "SA"}
+
 func ParseResults(html string) ParseResult {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
@@ -30,7 +35,8 @@ func ParseResults(html string) ParseResult {
 			return
 		}
 		dias := make([]string, 0, len(dayMarkers))
-		for day, marker := range dayMarkers {
+		for _, day := range weekDays {
+			marker := dayMarkers[day]
 			found := false
 			row.Find("input[id*='" + marker + "']").EachWithBreak(func(_ int, s *goquery.Selection) bool {
 				if value, ok := s.Attr("value"); ok && value == "True" {

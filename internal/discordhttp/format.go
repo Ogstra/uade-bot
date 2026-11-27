@@ -256,7 +256,7 @@ func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento
 		block += fmt.Sprintf("\n**Sedes excluidas:** %s", strings.Join(sedes, ", "))
 	}
 	if len(periodo) > 0 && periodo[0] != "" {
-		block += fmt.Sprintf("\n**Periodo:** %s", sso.ParsePeriodo(periodo[0]).Label())
+		block += fmt.Sprintf("\n**Listado:** %s", sso.ParsePeriodo(periodo[0]).Label())
 	}
 	return block
 }
