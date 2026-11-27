@@ -20,7 +20,7 @@ import (
 // configured intents, and member.permissions already arrives resolved in
 // the interaction payload, so no cache.FlagRoles/cache.FlagMembers or
 // privileged IntentGuildMembers is needed.
-func New(token string, dispatcher discordhttp.CommandDispatcher, projections ...*Projection) (bot.Client, error) {
+func New(token string, dispatcher discordhttp.CommandDispatcher, projections ...*Projection) (*bot.Client, error) {
 	var projection *Projection
 	if len(projections) > 0 {
 		projection = projections[0]
@@ -40,7 +40,7 @@ func New(token string, dispatcher discordhttp.CommandDispatcher, projections ...
 		bot.WithEventListenerFunc(OnGuildLeave(projection)),
 	)
 	if err == nil && projection != nil {
-		projection.SetGuildSource(client.Caches())
+		projection.SetGuildSource(client.Caches)
 	}
 	return client, err
 }

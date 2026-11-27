@@ -43,16 +43,16 @@ type discordSend struct {
 	target     string
 	content    string
 	nonce      string
-	components []discord.ContainerComponent
+	components []discord.LayoutComponent
 	card       discordrest.Card
 	mention    string
 }
 
-func (f *fakeDiscordSender) SendDM(user, content, nonce string, components ...discord.ContainerComponent) error {
+func (f *fakeDiscordSender) SendDM(user, content, nonce string, components ...discord.LayoutComponent) error {
 	return f.send(notificationRouteDM, user, content, nonce, components)
 }
 
-func (f *fakeDiscordSender) SendMention(channel, owner, content, nonce string, components ...discord.ContainerComponent) error {
+func (f *fakeDiscordSender) SendMention(channel, owner, content, nonce string, components ...discord.LayoutComponent) error {
 	return f.send(notificationRouteChannel, channel, content, nonce, components)
 }
 
@@ -61,19 +61,19 @@ func (f *fakeDiscordSender) SendMention(channel, owner, content, nonce string, c
 // For the channel route the mention now travels outside the embed, and is
 // recorded separately rather than folded back into content -- a test that
 // wants to prove the ping survives should assert on it explicitly.
-func (f *fakeDiscordSender) SendDMCard(user string, card discordrest.Card, content, nonce string, components ...discord.ContainerComponent) error {
+func (f *fakeDiscordSender) SendDMCard(user string, card discordrest.Card, content, nonce string, components ...discord.LayoutComponent) error {
 	return f.sendCard(notificationRouteDM, user, card, "", content, nonce, components)
 }
 
-func (f *fakeDiscordSender) SendMentionCard(channel, owner string, card discordrest.Card, content, nonce string, components ...discord.ContainerComponent) error {
+func (f *fakeDiscordSender) SendMentionCard(channel, owner string, card discordrest.Card, content, nonce string, components ...discord.LayoutComponent) error {
 	return f.sendCard(notificationRouteChannel, channel, card, "<@"+owner+">", content, nonce, components)
 }
 
-func (f *fakeDiscordSender) sendCard(route notificationRoute, target string, card discordrest.Card, mention, content, nonce string, components []discord.ContainerComponent) error {
+func (f *fakeDiscordSender) sendCard(route notificationRoute, target string, card discordrest.Card, mention, content, nonce string, components []discord.LayoutComponent) error {
 	return f.record(discordSend{target: target, content: content, nonce: nonce, components: components, card: card, mention: mention}, route)
 }
 
-func (f *fakeDiscordSender) send(route notificationRoute, target, content, nonce string, components []discord.ContainerComponent) error {
+func (f *fakeDiscordSender) send(route notificationRoute, target, content, nonce string, components []discord.LayoutComponent) error {
 	return f.record(discordSend{target: target, content: content, nonce: nonce, components: components}, route)
 }
 
@@ -161,7 +161,7 @@ func assertVacancyNotification(t *testing.T, send discordSend) {
 	if !ok {
 		t.Fatalf("component type = %T, want discord.ActionRowComponent", send.components[0])
 	}
-	buttons := row.Buttons()
+	buttons := actionRowButtons(row)
 	if len(buttons) != 1 {
 		t.Fatalf("buttons = %d, want 1", len(buttons))
 	}
@@ -439,7 +439,7 @@ func TestOutboundNotifierRetryPreservesCompletedFragments(t *testing.T) {
 func TestOutboundNotifierNonceIdentityIsStableAndScoped(t *testing.T) {
 	event := vacancyNotificationEvent("")
 	event.DeliveryKey = strings.Repeat("d", 64)
-	components := []discord.ContainerComponent{discordrest.VacancyActionRow(event.Job.ID)}
+	components := []discord.LayoutComponent{discordrest.VacancyActionRow(event.Job.ID)}
 	base := notificationFragmentNonce(event, notificationRouteDM, "target", 0, 2, "content", components)
 	if len(base) != 25 || !strings.HasPrefix(base, "uade-") {
 		t.Fatalf("nonce = %q, want uade- plus 20 hex", base)
@@ -459,7 +459,7 @@ func TestOutboundNotifierNonceIdentityIsStableAndScoped(t *testing.T) {
 		notificationFragmentNonce(event, notificationRouteDM, "target", 0, 2, "changed", components),
 		notificationFragmentNonce(otherDelivery, notificationRouteDM, "target", 0, 2, "content", components),
 		notificationFragmentNonce(otherJob, notificationRouteDM, "target", 0, 2, "content", components),
-		notificationFragmentNonce(event, notificationRouteDM, "target", 0, 2, "content", []discord.ContainerComponent{discordrest.VacancyActionRow("84")}),
+		notificationFragmentNonce(event, notificationRouteDM, "target", 0, 2, "content", []discord.LayoutComponent{discordrest.VacancyActionRow("84")}),
 	}
 	for i, variant := range variants {
 		if variant == base {
@@ -1037,4 +1037,16 @@ func TestPrepareAccountPersistsHealedStartURL(t *testing.T) {
 	if got := decryptRuntimeCredentials(t, db, account).UADEStartURL; got != testHealedStartURL {
 		t.Fatalf("healed start url not persisted: got %q want %q", got, testHealedStartURL)
 	}
+}
+
+// actionRowButtons lists the buttons of an action row (disgo v0.20 dropped
+// ActionRowComponent.Buttons).
+func actionRowButtons(row discord.ActionRowComponent) []discord.ButtonComponent {
+	var out []discord.ButtonComponent
+	for _, component := range row.Components {
+		if button, ok := component.(discord.ButtonComponent); ok {
+			out = append(out, button)
+		}
+	}
+	return out
 }

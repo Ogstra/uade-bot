@@ -44,7 +44,7 @@ func quoteBody(body string) string {
 // purpose: duplicating the text outside the embed would show it twice in the
 // client. AllowedMentions stays as restrictive as the plain-text path --
 // materia names come from UADE and land inside the description.
-func cardMessageCreate(card Card, body, nonce string, components []discord.ContainerComponent) discord.MessageCreate {
+func cardMessageCreate(card Card, body, nonce string, components []discord.LayoutComponent) discord.MessageCreate {
 	now := time.Now()
 	message := genericMessageCreate("", components)
 	message.Embeds = []discord.Embed{{
@@ -62,7 +62,7 @@ func cardMessageCreate(card Card, body, nonce string, components []discord.Conta
 
 // SendDMCard is SendDM's carded twin: same delivery semantics (DM channel,
 // nonce-enforced duplicate suppression), different presentation.
-func (n Notifier) SendDMCard(user string, card Card, content, nonce string, components ...discord.ContainerComponent) error {
+func (n Notifier) SendDMCard(user string, card Card, content, nonce string, components ...discord.LayoutComponent) error {
 	id, err := snowflake.Parse(user)
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func (n Notifier) SendDMCard(user string, card Card, content, nonce string, comp
 
 // SendMentionCard mirrors SendMention: the owner is the only allowlisted
 // mention, so a channel notification pings its owner and nobody else.
-func (n Notifier) SendMentionCard(channel, owner string, card Card, content, nonce string, components ...discord.ContainerComponent) error {
+func (n Notifier) SendMentionCard(channel, owner string, card Card, content, nonce string, components ...discord.LayoutComponent) error {
 	channelID, err := snowflake.Parse(channel)
 	if err != nil {
 		return err

@@ -62,7 +62,7 @@ func TestNotifierConstructs(t *testing.T) { _ = New("") }
 
 func TestVacancyActionRow(t *testing.T) {
 	row := VacancyActionRow("42")
-	buttons := row.Buttons()
+	buttons := actionRowButtons(row)
 	if len(buttons) != 1 {
 		t.Fatalf("buttons = %d, want 1", len(buttons))
 	}
@@ -76,4 +76,16 @@ func TestVacancyActionRow(t *testing.T) {
 	if button.Label != "Detener busqueda" {
 		t.Fatalf("label = %q, want Detener busqueda", button.Label)
 	}
+}
+
+// actionRowButtons lists the buttons of an action row (disgo v0.20 dropped
+// ActionRowComponent.Buttons).
+func actionRowButtons(row discord.ActionRowComponent) []discord.ButtonComponent {
+	var out []discord.ButtonComponent
+	for _, component := range row.Components {
+		if button, ok := component.(discord.ButtonComponent); ok {
+			out = append(out, button)
+		}
+	}
+	return out
 }

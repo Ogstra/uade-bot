@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"log"
 	"strings"
 	"sync"
@@ -245,9 +246,13 @@ func TestMapAutocompleteOptionsRoundTripsFocused(t *testing.T) {
 }
 
 func TestModalValuesJSONProducesCommandsGoDecodeableShape(t *testing.T) {
-	raw := modalValuesJSON(map[string]discord.InteractiveComponent{
-		"uade_username": discord.TextInputComponent{CustomID: "uade_username", Value: "u1"},
-	})
+	// One text input per action row, the way Discord delivers the manual-link
+	// modal (three rows): every row must be read, not just the first.
+	raw := modalValuesJSON(discord.ModalSubmitInteractionData{Components: []discord.LayoutComponent{
+		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.TextInputComponent{CustomID: "uade_username", Value: "u1"}}},
+		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.TextInputComponent{CustomID: "start_url_verano", Value: "v"}}},
+		discord.ActionRowComponent{Components: []discord.InteractiveComponent{discord.TextInputComponent{CustomID: "start_url_mri", Value: "m"}}},
+	}})
 
 	// Mirror internal/discordhttp/commands.go's modalValues decode target
 	// exactly, to prove the two are compatible without importing an
@@ -267,8 +272,8 @@ func TestModalValuesJSONProducesCommandsGoDecodeableShape(t *testing.T) {
 			out[field.CustomID] = field.Value
 		}
 	}
-	if out["uade_username"] != "u1" {
-		t.Fatalf("decoded = %+v, want uade_username=u1", out)
+	if out["uade_username"] != "u1" || out["start_url_verano"] != "v" || out["start_url_mri"] != "m" {
+		t.Fatalf("decoded = %+v, want every row's field", out)
 	}
 }
 
@@ -286,9 +291,13 @@ type fakeGuildCache struct {
 	guilds []discord.Guild
 }
 
-func (f *fakeGuildCache) GuildsForEach(fn func(discord.Guild)) {
-	for _, guild := range f.guilds {
-		fn(guild)
+func (f *fakeGuildCache) Guilds() iter.Seq[discord.CacheGuild] {
+	return func(yield func(discord.CacheGuild) bool) {
+		for _, guild := range f.guilds {
+			if !yield(discord.CacheGuild{Guild: guild}) {
+				return
+			}
+		}
 	}
 }
 
@@ -382,34 +391,34 @@ func TestGatewayProjectionGuildLifecycleUnavailableLeaveAndRejoin(t *testing.T) 
 	projection := NewProjection(nil)
 	guild := discord.Guild{ID: snowflake.ID(77), Name: "Zulu"}
 	generic := func(value discord.Guild) *events.GenericGuild {
-		return &events.GenericGuild{GuildID: value.ID, Guild: value}
+		return &events.GenericGuild{GuildID: value.ID}
 	}
 	nick := "Nickname"
 	projection.Observe(guild.ID, &discord.ResolvedMember{Member: discord.Member{Nick: &nick}}, discord.User{ID: snowflake.ID(10), Username: "user"})
 
-	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild)})
+	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild), Guild: discord.CacheGuild{Guild: guild}})
 	if got := projection.Guilds(); len(got) != 1 || got[0].Name != "Zulu" {
 		t.Fatalf("join guilds=%+v", got)
 	}
-	OnGuildUnavailable(projection)(&events.GuildUnavailable{GenericGuild: generic(guild)})
+	OnGuildUnavailable(projection)(&events.GuildUnavailable{GenericGuild: generic(guild), Guild: discord.CacheGuild{Guild: guild}})
 	if got := projection.Guilds(); len(got) != 1 {
 		t.Fatalf("unavailable removed guild: %+v", got)
 	}
 	updated := guild
 	updated.Name = "Alpha"
-	OnGuildUpdate(projection)(&events.GuildUpdate{GenericGuild: generic(updated), OldGuild: guild})
+	OnGuildUpdate(projection)(&events.GuildUpdate{GenericGuild: generic(updated), Guild: updated, OldGuild: discord.CacheGuild{Guild: guild}})
 	if got := projection.Guilds(); len(got) != 1 || got[0].Name != "Alpha" {
 		t.Fatalf("update guilds=%+v", got)
 	}
-	OnGuildLeave(projection)(&events.GuildLeave{GenericGuild: generic(updated)})
+	OnGuildLeave(projection)(&events.GuildLeave{GenericGuild: generic(updated), Guild: discord.CacheGuild{Guild: updated}})
 	if got := projection.Guilds(); len(got) != 0 {
 		t.Fatalf("leave guilds=%+v", got)
 	}
 	if got := projection.ResolveIdentity("77", "10"); got != "user" {
 		t.Fatalf("leave retained guild nickname: %q", got)
 	}
-	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild)})
-	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild)})
+	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild), Guild: discord.CacheGuild{Guild: guild}})
+	OnGuildJoin(projection)(&events.GuildJoin{GenericGuild: generic(guild), Guild: discord.CacheGuild{Guild: guild}})
 	if got := projection.Guilds(); len(got) != 1 || got[0].ID != "77" {
 		t.Fatalf("rejoin duplicated guild: %+v", got)
 	}

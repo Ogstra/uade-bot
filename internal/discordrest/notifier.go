@@ -13,14 +13,15 @@ type Notifier struct {
 
 func New(token string) Notifier {
 	client := rest.NewClient(token)
-	return Notifier{Rest: rest.NewChannels(client), Users: rest.NewUsers(client)}
+	// Every message sets its own AllowedMentions; the default denies all.
+	return Notifier{Rest: rest.NewChannels(client, discord.AllowedMentions{}), Users: rest.NewUsers(client)}
 }
 
 func VacancyActionRow(jobID string) discord.ActionRowComponent {
 	return discord.NewActionRow(discord.NewDangerButton("Detener busqueda", "detener_job:"+jobID))
 }
 
-func genericMessageCreate(content string, components []discord.ContainerComponent) discord.MessageCreate {
+func genericMessageCreate(content string, components []discord.LayoutComponent) discord.MessageCreate {
 	return discord.MessageCreate{
 		Content:    content,
 		Components: components,
@@ -32,7 +33,7 @@ func genericMessageCreate(content string, components []discord.ContainerComponen
 	}
 }
 
-func dmMessageCreate(content, nonce string, components []discord.ContainerComponent) discord.MessageCreate {
+func dmMessageCreate(content, nonce string, components []discord.LayoutComponent) discord.MessageCreate {
 	message := genericMessageCreate(content, components)
 	if nonce != "" {
 		message.Nonce = nonce
@@ -41,7 +42,7 @@ func dmMessageCreate(content, nonce string, components []discord.ContainerCompon
 	return message
 }
 
-func mentionMessageCreate(owner, content, nonce string, components []discord.ContainerComponent) (discord.MessageCreate, error) {
+func mentionMessageCreate(owner, content, nonce string, components []discord.LayoutComponent) (discord.MessageCreate, error) {
 	ownerID, err := snowflake.Parse(owner)
 	if err != nil {
 		return discord.MessageCreate{}, err
@@ -51,7 +52,7 @@ func mentionMessageCreate(owner, content, nonce string, components []discord.Con
 	return message, nil
 }
 
-func (n Notifier) SendDM(user, content, nonce string, components ...discord.ContainerComponent) error {
+func (n Notifier) SendDM(user, content, nonce string, components ...discord.LayoutComponent) error {
 	id, err := snowflake.Parse(user)
 	if err != nil {
 		return err
@@ -64,7 +65,7 @@ func (n Notifier) SendDM(user, content, nonce string, components ...discord.Cont
 	return err
 }
 
-func (n Notifier) SendMention(channel, owner, content, nonce string, components ...discord.ContainerComponent) error {
+func (n Notifier) SendMention(channel, owner, content, nonce string, components ...discord.LayoutComponent) error {
 	id, err := snowflake.Parse(channel)
 	if err != nil {
 		return err
@@ -80,7 +81,7 @@ func (n Notifier) SendMention(channel, owner, content, nonce string, components 
 // Send preserves the generic channel-message API used by command responses.
 // Notification fan-out uses SendMention so only its structural owner mention
 // is allowlisted; generic content denies every mention type.
-func (n Notifier) Send(channel, content string, components ...discord.ContainerComponent) error {
+func (n Notifier) Send(channel, content string, components ...discord.LayoutComponent) error {
 	id, err := snowflake.Parse(channel)
 	if err != nil {
 		return err

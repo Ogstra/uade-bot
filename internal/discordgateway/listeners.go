@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"log"
 	"sort"
 	"strconv"
@@ -40,7 +41,7 @@ type Dispatcher interface {
 }
 
 type guildSource interface {
-	GuildsForEach(func(discord.Guild))
+	Guilds() iter.Seq[discord.CacheGuild]
 }
 
 type projectedIdentity struct {
@@ -69,7 +70,9 @@ func (p *Projection) SetGuildSource(source guildSource) {
 	if p == nil || source == nil {
 		return
 	}
-	source.GuildsForEach(p.upsertGuild)
+	for guild := range source.Guilds() {
+		p.upsertGuild(guild.Guild)
+	}
 }
 
 func (p *Projection) Observe(guildID snowflake.ID, member *discord.ResolvedMember, user discord.User) {
@@ -243,15 +246,15 @@ func (p *Projection) removeGuild(guildID snowflake.ID) {
 }
 
 func OnGuildReady(p *Projection) func(*events.GuildReady) {
-	return func(e *events.GuildReady) { p.upsertGuild(e.Guild) }
+	return func(e *events.GuildReady) { p.upsertGuild(e.Guild.Guild) }
 }
 
 func OnGuildJoin(p *Projection) func(*events.GuildJoin) {
-	return func(e *events.GuildJoin) { p.upsertGuild(e.Guild) }
+	return func(e *events.GuildJoin) { p.upsertGuild(e.Guild.Guild) }
 }
 
 func OnGuildAvailable(p *Projection) func(*events.GuildAvailable) {
-	return func(e *events.GuildAvailable) { p.upsertGuild(e.Guild) }
+	return func(e *events.GuildAvailable) { p.upsertGuild(e.Guild.Guild) }
 }
 
 func OnGuildUpdate(p *Projection) func(*events.GuildUpdate) {
@@ -304,7 +307,7 @@ func defaultRespond(_ context.Context, id, token string, response discordhttp.In
 func OnSlashCommand(dispatcher Dispatcher, projections ...*Projection) func(*events.ApplicationCommandInteractionCreate) {
 	return func(e *events.ApplicationCommandInteractionCreate) {
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
-		in := base(e.GuildID(), e.ChannelID(), e.Member(), e.User())
+		in := base(e.GuildID(), interactionChannelID(e.Channel()), e.Member(), e.User())
 		in.Type = 2
 		in.ApplicationID = e.ApplicationID().String()
 		in.Data = discordhttp.InteractionData{
@@ -320,11 +323,11 @@ func OnSlashCommand(dispatcher Dispatcher, projections ...*Projection) func(*eve
 func OnModalSubmit(dispatcher Dispatcher, projections ...*Projection) func(*events.ModalSubmitInteractionCreate) {
 	return func(e *events.ModalSubmitInteractionCreate) {
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
-		in := base(e.GuildID(), e.ChannelID(), e.Member(), e.User())
+		in := base(e.GuildID(), interactionChannelID(e.Channel()), e.Member(), e.User())
 		in.Type = 5
 		in.Data = discordhttp.InteractionData{
 			CustomID: e.Data.CustomID,
-			Values:   modalValuesJSON(e.Data.Components),
+			Values:   modalValuesJSON(e.Data),
 		}
 		dispatchAndRespond(dispatcher, e.ID().String(), e.Token(), in, defaultRespond)
 	}
@@ -335,7 +338,7 @@ func OnModalSubmit(dispatcher Dispatcher, projections ...*Projection) func(*even
 func OnAutocomplete(dispatcher Dispatcher, projections ...*Projection) func(*events.AutocompleteInteractionCreate) {
 	return func(e *events.AutocompleteInteractionCreate) {
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
-		in := base(e.GuildID(), e.ChannelID(), e.Member(), e.User())
+		in := base(e.GuildID(), interactionChannelID(e.Channel()), e.Member(), e.User())
 		in.Type = 4
 		in.Data = discordhttp.InteractionData{
 			Name:    e.Data.CommandName,
@@ -350,7 +353,7 @@ func OnAutocomplete(dispatcher Dispatcher, projections ...*Projection) func(*eve
 func OnComponentInteraction(dispatcher Dispatcher, projections ...*Projection) func(*events.ComponentInteractionCreate) {
 	return func(e *events.ComponentInteractionCreate) {
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
-		in := base(e.GuildID(), e.ChannelID(), e.Member(), e.User())
+		in := base(e.GuildID(), interactionChannelID(e.Channel()), e.Member(), e.User())
 		in.Type = 3
 		in.Data = discordhttp.InteractionData{CustomID: e.Data.CustomID()}
 		dispatchAndRespond(dispatcher, e.ID().String(), e.Token(), in, defaultRespond)
@@ -555,7 +558,7 @@ func mapAutocompleteOptions(all []discord.AutocompleteOption) []discordhttp.Opti
 // from disgo's typed modal component map. One row containing every field is
 // equivalent to Discord's own multi-row action-row layout for that decode
 // target.
-func modalValuesJSON(components map[string]discord.InteractiveComponent) json.RawMessage {
+func modalValuesJSON(data discord.ModalSubmitInteractionData) json.RawMessage {
 	type field struct {
 		CustomID string `json:"custom_id"`
 		Value    string `json:"value"`
@@ -563,8 +566,10 @@ func modalValuesJSON(components map[string]discord.InteractiveComponent) json.Ra
 	type row struct {
 		Components []field `json:"components"`
 	}
-	fields := make([]field, 0, len(components))
-	for _, component := range components {
+	// AllComponents walks every nesting level (action rows, labels), so a
+	// text input is found wherever the modal layout put it.
+	fields := []field{}
+	for component := range data.AllComponents() {
 		if text, ok := component.(discord.TextInputComponent); ok {
 			fields = append(fields, field{CustomID: text.CustomID, Value: text.Value})
 		}
@@ -574,6 +579,15 @@ func modalValuesJSON(components map[string]discord.InteractiveComponent) json.Ra
 		return json.RawMessage("[]")
 	}
 	return out
+}
+
+// interactionChannelID is the channel an interaction came from, or 0 when
+// Discord sent none.
+func interactionChannelID(channel discord.InteractionChannel) snowflake.ID {
+	if channel.MessageChannel == nil {
+		return 0
+	}
+	return channel.ID()
 }
 
 // guildIDString formats a possibly-nil guild snowflake as internal/discordhttp

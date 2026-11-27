@@ -72,10 +72,10 @@ type filters struct {
 }
 
 type discordSender interface {
-	SendDM(user, content, nonce string, components ...discord.ContainerComponent) error
-	SendMention(channel, owner, content, nonce string, components ...discord.ContainerComponent) error
-	SendDMCard(user string, card discordrest.Card, content, nonce string, components ...discord.ContainerComponent) error
-	SendMentionCard(channel, owner string, card discordrest.Card, content, nonce string, components ...discord.ContainerComponent) error
+	SendDM(user, content, nonce string, components ...discord.LayoutComponent) error
+	SendMention(channel, owner, content, nonce string, components ...discord.LayoutComponent) error
+	SendDMCard(user string, card discordrest.Card, content, nonce string, components ...discord.LayoutComponent) error
+	SendMentionCard(channel, owner string, card discordrest.Card, content, nonce string, components ...discord.LayoutComponent) error
 }
 
 // eventCard picks the frame an event arrives in. The color is the whole
@@ -129,7 +129,7 @@ const (
 
 type notificationMessage struct {
 	Content             string
-	Components          []discord.ContainerComponent
+	Components          []discord.LayoutComponent
 	FragmentIndex       int
 	FragmentCount       int
 	FragmentFingerprint string
@@ -217,9 +217,9 @@ func notificationMessages(event scheduler.Event, route notificationRoute) []noti
 		if route == notificationRouteChannel {
 			target = event.Job.Channel
 		}
-		var components []discord.ContainerComponent
+		var components []discord.LayoutComponent
 		if i == len(contents)-1 {
-			components = []discord.ContainerComponent{discordrest.VacancyActionRow(event.Job.ID)}
+			components = []discord.LayoutComponent{discordrest.VacancyActionRow(event.Job.ID)}
 		}
 		fingerprint := sha256.Sum256([]byte(content))
 		messages[i] = notificationMessage{
@@ -238,7 +238,7 @@ func notificationFragmentKey(route notificationRoute, index int) string {
 	return fmt.Sprintf("%s/%d", route, index)
 }
 
-func notificationFragmentNonce(event scheduler.Event, route notificationRoute, target string, index, count int, content string, components []discord.ContainerComponent) string {
+func notificationFragmentNonce(event scheduler.Event, route notificationRoute, target string, index, count int, content string, components []discord.LayoutComponent) string {
 	hash := sha256.New()
 	writeNotificationIdentityString(hash, "uade-notification-fragment-nonce-v2")
 	writeNotificationIdentityString(hash, event.Kind)
