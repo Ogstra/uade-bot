@@ -18,7 +18,7 @@ func TestBuscarVeranoStoresPeriodoAndResolvesInVeranoCatalog(t *testing.T) {
 		gotPeriodo = periodo
 		return "PROGRAMACION III", nil
 	}
-	options := []map[string]any{{"name": "cod_materia", "value": "3.4.077"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU,MA"}, {"name": "periodo", "value": "verano"}}
+	options := []map[string]any{{"name": "cod_materia", "value": "3.4.077"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU,MA"}, {"name": "listado", "value": "verano"}}
 	out := dispatchJSON(t, d, command("verano-owner", "buscar", "0", options))
 	if gotPeriodo != "verano" {
 		t.Fatalf("ResolveMateria periodo = %q, want verano", gotPeriodo)
@@ -56,7 +56,7 @@ func TestBuscarVeranoClosedSaysSo(t *testing.T) {
 	d.ResolveMateria = func(context.Context, string, string, string) (string, error) {
 		return "", sso.ErrPeriodClosed
 	}
-	options := []map[string]any{{"name": "cod_materia", "value": "3.4.077"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}, {"name": "periodo", "value": "verano"}}
+	options := []map[string]any{{"name": "cod_materia", "value": "3.4.077"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}, {"name": "listado", "value": "verano"}}
 	out := dispatchJSON(t, d, command("closed-owner", "buscar", "0", options))
 	if !strings.Contains(responseContent(out), "inscripción de Verano") {
 		t.Fatalf("response = %q", responseContent(out))
@@ -66,7 +66,7 @@ func TestBuscarVeranoClosedSaysSo(t *testing.T) {
 func buscarIn(user, code, periodo string) map[string]any {
 	options := []map[string]any{{"name": "cod_materia", "value": code}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}}
 	if periodo != "" {
-		options = append(options, map[string]any{"name": "periodo", "value": periodo})
+		options = append(options, map[string]any{"name": "listado", "value": periodo})
 	}
 	return command(user, "buscar", "0", options)
 }
@@ -228,25 +228,39 @@ func TestManualLinksRejectEmptyOrPartlyInvalidSubmissions(t *testing.T) {
 	}
 }
 
-func TestBuscarOffersTheThreeListings(t *testing.T) {
-	var periodo commandOption
+// Which form to search is the one choice that silently changes everything,
+// so it is required: an optional one hides behind "more options" in Discord
+// and quietly defaulted to the regular term for someone who meant summer.
+func TestBuscarRequiresTheListingUpFront(t *testing.T) {
+	var options []commandOption
 	for _, c := range GlobalCommands() {
-		if c.Name != "buscar" {
-			continue
-		}
-		for _, o := range c.Options {
-			if o["name"] == "periodo" {
-				periodo = o
-			}
+		if c.Name == "buscar" {
+			options = c.Options
 		}
 	}
-	choices, _ := periodo["choices"].([]map[string]string)
+	seenOptional := false
+	var listado commandOption
+	for _, o := range options {
+		required, _ := o["required"].(bool)
+		if !required {
+			seenOptional = true
+		} else if seenOptional {
+			t.Fatalf("required option %v after an optional one: Discord rejects that", o["name"])
+		}
+		if o["name"] == "listado" {
+			listado = o
+		}
+	}
+	if listado == nil || listado["required"] != true {
+		t.Fatalf("listado option = %v, want required", listado)
+	}
+	choices, _ := listado["choices"].([]map[string]string)
 	values := []string{}
 	for _, c := range choices {
 		values = append(values, c["value"])
 	}
 	if strings.Join(values, ",") != "cuatrimestre,verano,mri" {
-		t.Fatalf("periodo choices = %v, want cuatrimestre, verano, mri", values)
+		t.Fatalf("listado choices = %v, want cuatrimestre, verano, mri", values)
 	}
 }
 
@@ -331,7 +345,7 @@ func jobCount(t *testing.T, d CommandDispatcher, user string) int {
 // does. Before, the search was created and failed silently on every poll.
 func TestBuscarRefusesATurnoTheListingDoesNotOffer(t *testing.T) {
 	d, resolved := turnosDispatcher(t, "t1", []string{"MAÑANA", "NOCHE"}, nil)
-	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Intensivo"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}, {"name": "periodo", "value": "verano"}}
+	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Intensivo"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}, {"name": "listado", "value": "verano"}}
 
 	text := responseContent(dispatchJSON(t, d, command("t1", "buscar", "0", options)))
 
@@ -529,5 +543,20 @@ func TestBuscarWithoutCredentialsStillOpensTheModalImmediately(t *testing.T) {
 
 	if err != nil || out.Type != 9 || out.Deferred != nil {
 		t.Fatalf("type=%d deferred=%v err=%v, want the credentials modal right away", out.Type, out.Deferred != nil, err)
+	}
+}
+
+// A client with the previous command definition cached sends "periodo".
+func TestBuscarStillUnderstandsTheOldOptionName(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "legacy-opt", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	var got string
+	d.ResolveMateria = func(_ context.Context, _, _, periodo string) (string, error) { got = periodo; return "ALGEBRA", nil }
+	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "periodo", "value": "verano"}}
+
+	dispatchJSON(t, d, command("legacy-opt", "buscar", "0", options))
+
+	if got != "verano" {
+		t.Fatalf("listing = %q, want verano from the old option name", got)
 	}
 }

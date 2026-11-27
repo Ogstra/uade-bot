@@ -34,13 +34,16 @@ func GlobalCommands() []globalCommand {
 	buscar := []commandOption{
 		opt("cod_materia", "Codigo de materia, por ejemplo 3.1.050", true, false),
 		opt("turno", "Turno a buscar", true, false), opt("ofrecimiento", "Tipo de ofrecimiento", true, false),
+		// Required, and with the other required options: which form to search
+		// changes everything, and as an optional it hid behind "more
+		// options" and silently defaulted to the regular term.
+		opt("listado", "Formulario donde buscar: cuatrimestre, verano o MRI", true, false),
 		opt("dias", "Dias separados por coma: LU,MA,MI,JU,VI,SA (vacio = todos)", false, false),
 		opt("sedes_excluidas", "Sedes a excluir, separadas por coma", false, false), opt("etiqueta", "Nombre corto para reconocer esta busqueda", false, false),
-		opt("periodo", "Listado: cuatrimestre, verano o MRI (por defecto cuatrimestre)", false, false),
 	}
 	buscar[1]["choices"] = []map[string]string{{"name": "Mañana", "value": "Mañana"}, {"name": "Tarde", "value": "Tarde"}, {"name": "Noche", "value": "Noche"}, {"name": "Intensivo", "value": "Intensivo"}, {"name": "Online", "value": "Online"}}
 	buscar[2]["choices"] = []map[string]string{{"name": "Curricular", "value": "curricular"}, {"name": "Optativa", "value": "optativa"}}
-	buscar[6]["choices"] = []map[string]string{{"name": "Asignaturas del cuatrimestre", "value": "cuatrimestre"}, {"name": "Asignaturas de verano", "value": "verano"}, {"name": "MRI - Cursos Regulares Intensivos", "value": "mri"}}
+	buscar[3]["choices"] = []map[string]string{{"name": "Asignaturas del cuatrimestre", "value": "cuatrimestre"}, {"name": "Asignaturas de verano", "value": "verano"}, {"name": "MRI - Cursos Regulares Intensivos", "value": "mri"}}
 	job := func(description string) []commandOption {
 		return []commandOption{opt("busqueda", description, true, true)}
 	}

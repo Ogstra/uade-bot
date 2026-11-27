@@ -618,7 +618,14 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	turno := stringOption(options, "turno")
 	ofrecimiento := stringOption(options, "ofrecimiento")
 	sedes := csvValues(stringOption(options, "sedes_excluidas"), false)
-	periodo := string(sso.ParsePeriodo(stringOption(options, "periodo")))
+	// "periodo" was this option's name before it became the required
+	// "listado"; a Discord client with the old definition cached still sends
+	// it for a few minutes after a deploy.
+	rawListado := stringOption(options, "listado")
+	if rawListado == "" {
+		rawListado = stringOption(options, "periodo")
+	}
+	periodo := string(sso.ParsePeriodo(rawListado))
 	filters, _ := json.Marshal(map[string]any{"materiaCodigo": code, "turno": turno, "ofrecimiento": ofrecimiento, "dias": dias, "sedesExcluidas": sedes, "periodo": periodo})
 	label := stringOption(options, "etiqueta")
 	if label == "" {
@@ -748,7 +755,7 @@ func (d CommandDispatcher) checkListingOpen(ctx context.Context, userID, periodo
 	for _, p := range open {
 		names = append(names, p.Label())
 	}
-	return card(cardWarning, fmt.Sprintf("UADE no tiene abierta la inscripción de %s en este momento. Ahora están abiertos: %s. Elegilo en la opción `periodo`. No creé la búsqueda.", listing.Label(), strings.Join(names, ", "))), false
+	return card(cardWarning, fmt.Sprintf("UADE no tiene abierta la inscripción de %s en este momento. Ahora están abiertos: %s. Elegilo en la opción `listado`. No creé la búsqueda.", listing.Label(), strings.Join(names, ", "))), false
 }
 
 // checkTurno refuses a turno the listing does not offer. The search form is
