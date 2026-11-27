@@ -249,3 +249,15 @@ func TestForceHTTP1DisablesHTTP2(t *testing.T) {
 		t.Fatal("forcing HTTP/1.1 dropped the redirect guard or the cookie jar")
 	}
 }
+
+// A 401 is the portal answering, not a broken request: no transport detail.
+func TestProbeShowsNoTransportDetailForAStatusAnswer(t *testing.T) {
+	server := portal(t, true)
+	defer server.Close()
+
+	out := runProbe(t, probeDB(t), relinkTo(server))
+
+	if strings.Contains(out, "detalle:") {
+		t.Fatalf("transport detail printed for a 401:\n%s", out)
+	}
+}

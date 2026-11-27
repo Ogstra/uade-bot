@@ -194,10 +194,12 @@ func probeListing(ctx context.Context, out io.Writer, title, startURL string, cr
 	elapsed := time.Since(began).Round(time.Millisecond)
 	if err != nil {
 		fmt.Fprintf(out, "formulario: %s (%v)\n", describeFetchErr(err), elapsed)
-		fmt.Fprintf(out, "detalle: %s\n", errorShape(err))
-		if errors.Is(err, uade.ErrAuth) {
-			return probeOutcome{authRejected: true}
+		if portalAnswered(err) {
+			// The portal answered with a status: the request itself worked,
+			// so there is no transport failure to describe or retry.
+			return probeOutcome{authRejected: errors.Is(err, uade.ErrAuth)}
 		}
+		fmt.Fprintf(out, "detalle: %s\n", errorShape(err))
 		// Go negotiates HTTP/2 when the server offers it; IIS is known to
 		// reset authenticated requests over HTTP/2. Same request, HTTP/1.1.
 		retry, cerr := uade.NewClient(start.Scheme + "://" + start.Host)
@@ -290,6 +292,12 @@ func describeRelinkErr(err error) string {
 	default:
 		return "error al hablar con el portal"
 	}
+}
+
+// portalAnswered reports an error built from a status code the portal sent,
+// as opposed to a request that never got an answer.
+func portalAnswered(err error) bool {
+	return errors.Is(err, uade.ErrAuth) || errors.Is(err, uade.ErrRateLimit) || errors.Is(err, uade.ErrTransient)
 }
 
 // forceHTTP1 makes client speak HTTP/1.1 only. An empty, non-nil

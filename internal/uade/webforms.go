@@ -377,7 +377,17 @@ func contains(values []string, wanted string) bool {
 	}
 	return false
 }
+
+// PostbackWithCredentials submits a WebForms postback, retrying once when
+// the portal drops the connection. The postbacks this bot sends are searches
+// and catalog loads -- reads -- so repeating one is harmless.
 func (c *Client) PostbackWithCredentials(ctx context.Context, path string, state FormState, fields map[string]string, username, password string) (string, error) {
+	return retryDropped(ctx, func() (string, error) {
+		return c.postbackOnce(ctx, path, state, fields, username, password)
+	})
+}
+
+func (c *Client) postbackOnce(ctx context.Context, path string, state FormState, fields map[string]string, username, password string) (string, error) {
 	body := url.Values{}
 	for k, v := range state.Fields {
 		if len(v) > 0 {

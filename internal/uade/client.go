@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -59,7 +61,12 @@ func (e *RedirectError) Error() string {
 	return "uade redirect refused (" + e.Reason + ") to " + e.Scheme + "://" + e.Host
 }
 
+// Fetch GETs path, retrying once when the portal drops the connection.
 func (c *Client) Fetch(ctx context.Context, path, username, password string) (string, error) {
+	return retryDropped(ctx, func() (string, error) { return c.fetchOnce(ctx, path, username, password) })
+}
+
+func (c *Client) fetchOnce(ctx context.Context, path, username, password string) (string, error) {
 	if c == nil || c.HTTP == nil {
 		return "", errors.New("uade client is not configured")
 	}
@@ -109,6 +116,40 @@ func (c *Client) resolve(path string) (string, error) {
 		return "", errors.New("uade URL outside allowed origin")
 	}
 	return target.String(), nil
+}
+
+// retryPause separates the attempts of retryDropped. Short: the drops seen
+// in production fail within ~150 ms, and the next attempt usually lands.
+var retryPause = 300 * time.Millisecond
+
+// retryDropped runs attempt once more when it failed because the portal
+// closed the connection without answering. Probed on the production portal,
+// the first authenticated request was dropped about half the time, quickly
+// and without a response, while an immediate retry succeeded. A real answer
+// -- 401, 429, 5xx -- is the portal's word and is never retried, nor is a
+// timeout, which would only double a long wait.
+func retryDropped(ctx context.Context, attempt func() (string, error)) (string, error) {
+	body, err := attempt()
+	if !droppedConnection(err) {
+		return body, err
+	}
+	select {
+	case <-ctx.Done():
+		return "", err
+	case <-time.After(retryPause):
+	}
+	return attempt()
+}
+
+func droppedConnection(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
 }
 
 func readBounded(reader io.Reader, limit int64) ([]byte, error) {
