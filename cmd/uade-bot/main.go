@@ -138,6 +138,7 @@ func main() {
 			OnAccountActivated: runtime.AccountActivated, OnJobsChanged: runtime.JobsChanged,
 			ResolveMateria:    runtime.ResolveMateria,
 			TurnosDisponibles: runtime.TurnosDisponibles,
+			RefreshListings:   runtime.RefreshListings,
 			DBPath:            path,
 		}
 		dispatcher = wireGatewayIdentity(dispatcher, gatewayProjection)

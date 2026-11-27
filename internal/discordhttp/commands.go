@@ -36,12 +36,14 @@ var materiaPattern = regexp.MustCompile(`^\d+(?:\.\d+){2}$`)
 // internal/discordgateway's Gateway adapter construct/populate this same
 // shape before calling DispatchInteraction.
 type Interaction struct {
-	Type      int             `json:"type"`
-	GuildID   string          `json:"guild_id"`
-	ChannelID string          `json:"channel_id"`
-	Data      InteractionData `json:"data"`
-	Member    Member          `json:"member"`
-	User      User            `json:"user"`
+	// ApplicationID is needed to edit a deferred response afterwards.
+	ApplicationID string          `json:"application_id"`
+	Type          int             `json:"type"`
+	GuildID       string          `json:"guild_id"`
+	ChannelID     string          `json:"channel_id"`
+	Data          InteractionData `json:"data"`
+	Member        Member          `json:"member"`
+	User          User            `json:"user"`
 }
 
 // InteractionData mirrors Discord's interaction "data" object across slash
@@ -80,6 +82,18 @@ type Option struct {
 type InteractionResponse struct {
 	Type int `json:"type"`
 	Data any `json:"data,omitempty"`
+	// Deferred, when set, is the slow part of a command. The transport sends
+	// this response (type 5, "thinking") within the interaction deadline,
+	// then runs Deferred with a much longer one and replaces the placeholder
+	// with whatever it returns. Never serialized.
+	Deferred func(context.Context) (InteractionResponse, error) `json:"-"`
+}
+
+// deferred builds the "thinking" placeholder for a command whose work talks
+// to UADE: an SSO relink alone takes longer than Discord's 3 seconds, and the
+// old behavior was to time out and report a valid materia as invalid.
+func deferred(run func(context.Context) (InteractionResponse, error)) InteractionResponse {
+	return InteractionResponse{Type: 5, Data: map[string]any{"flags": ephemeral}, Deferred: run}
 }
 
 // IdentityResolver is the read-only, cache-only identity view supplied by the
@@ -121,7 +135,11 @@ type CommandDispatcher struct {
 	// TurnosDisponibles(ctx, userID, periodo) returns the turnos the listing
 	// offers, read from its own form. Nil skips the check.
 	TurnosDisponibles func(context.Context, string, string) ([]string, error)
-	IdentityResolver  IdentityResolver
+	// RefreshListings(ctx, userID) relinks and returns the listings open right
+	// now, storing their links, so /buscar validates against the listing that
+	// was asked for. Nil skips the refresh and uses the stored links.
+	RefreshListings  func(context.Context, string) ([]sso.Periodo, error)
+	IdentityResolver IdentityResolver
 	// DBPath is the resolved UADE_DB_PATH (see cmd/uade-bot/main.go), used to
 	// measure the SQLite file's size for /admin-stats via sysStats.
 	DBPath string
@@ -633,6 +651,19 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	} else if existing != "" {
 		return message(duplicateSearchMessage(code, periodo, existing)), nil
 	}
+	// Everything above is local and answers within Discord's deadline. What
+	// follows talks to UADE -- a relink, the catalog, the turno combo -- which
+	// together take longer, so it runs deferred behind a "thinking" answer.
+	return deferred(func(ctx context.Context) (InteractionResponse, error) {
+		return d.createSearch(ctx, userID, channelID, guildID, code, turno, ofrecimiento, periodo, label, string(filters), dias, sedes)
+	}), nil
+}
+
+// createSearch is the slow part of /buscar.
+func (d CommandDispatcher) createSearch(ctx context.Context, userID, channelID, guildID, code, turno, ofrecimiento, periodo, label, filters string, dias, sedes []string) (InteractionResponse, error) {
+	if refused, ok := d.checkListingOpen(ctx, userID, periodo); !ok {
+		return refused, nil
+	}
 	if refused, ok := d.checkTurno(ctx, userID, turno, periodo); !ok {
 		return refused, nil
 	}
@@ -654,7 +685,7 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 			return InteractionResponse{}, err
 		}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,periodo,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,?,'active',?)`, userID, string(filters), code, periodo, nullable(channelID), nullable(guildID), label, now)
+	result, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,periodo,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,?,'active',?)`, userID, filters, code, periodo, nullable(channelID), nullable(guildID), label, now)
 	if err != nil {
 		tx.Rollback()
 		existing, findErr := d.findExistingJob(ctx, userID, guildID, code, periodo)
@@ -685,6 +716,41 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 // summer catalog, otherwise a code cached from a regular-term search would
 // create a summer search for a materia not taught in summer, which then
 // fails silently on every poll.
+// checkListingOpen asks the portal which listings are open before anything
+// is validated. Without it, a stored link that silently opens another
+// listing's form gets used, and a valid materia is reported as invalid
+// against the wrong catalog.
+//
+// Only definitive answers stop the search: everything closed, the requested
+// listing closed, or credentials UADE rejects. A relink that cannot run --
+// MFA accounts on a manual link, a transient failure -- falls back to the
+// stored links, exactly as before.
+func (d CommandDispatcher) checkListingOpen(ctx context.Context, userID, periodo string) (InteractionResponse, bool) {
+	if d.RefreshListings == nil {
+		return InteractionResponse{}, true
+	}
+	listing := sso.ParsePeriodo(periodo)
+	open, err := d.RefreshListings(ctx, userID)
+	switch {
+	case errors.Is(err, sso.ErrEnrollmentClosed):
+		return card(cardWarning, "UADE no tiene inscripciones abiertas en ningún listado en este momento. No creé la búsqueda."), false
+	case errors.Is(err, sso.ErrInvalidCredentials):
+		return card(cardDanger, "UADE rechazó tus credenciales. Actualizalas con /credenciales y volvé a intentar."), false
+	case err != nil:
+		return InteractionResponse{}, true
+	}
+	for _, p := range open {
+		if p == listing {
+			return InteractionResponse{}, true
+		}
+	}
+	names := make([]string, 0, len(open))
+	for _, p := range open {
+		names = append(names, p.Label())
+	}
+	return card(cardWarning, fmt.Sprintf("UADE no tiene abierta la inscripción de %s en este momento. Ahora están abiertos: %s. Elegilo en la opción `periodo`. No creé la búsqueda.", listing.Label(), strings.Join(names, ", "))), false
+}
+
 // checkTurno refuses a turno the listing does not offer. The search form is
 // built by matching the turno against that listing's combo, so a turno it
 // does not offer would make every later poll fail silently (search_failed);

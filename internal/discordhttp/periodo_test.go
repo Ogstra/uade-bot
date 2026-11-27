@@ -2,6 +2,7 @@ package discordhttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -440,5 +441,93 @@ func TestBuscarDaysOptionIsOptional(t *testing.T) {
 				t.Fatalf("dias required = %v, want optional", o["required"])
 			}
 		}
+	}
+}
+
+func refreshing(t *testing.T, user string, open []sso.Periodo, err error) (CommandDispatcher, *int) {
+	t.Helper()
+	d := testDispatcher(t)
+	seedCredentials(t, d, user, "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	lookups := 0
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { lookups++; return "ALGEBRA", nil }
+	d.RefreshListings = func(context.Context, string) ([]sso.Periodo, error) { return open, err }
+	return d, &lookups
+}
+
+// What happened to the user: the regular term is closed, MRI and summer are
+// open. The answer must say so -- and name what is open -- instead of reading
+// another listing's form and reporting a valid materia as invalid.
+func TestBuscarNamesTheOpenListingsWhenTheRequestedOneIsClosed(t *testing.T) {
+	d, lookups := refreshing(t, "r1", []sso.Periodo{sso.PeriodoVerano, sso.PeriodoMRI}, nil)
+
+	text := responseContent(dispatchJSON(t, d, buscarIn("r1", "3.1.050", "")))
+
+	for _, want := range []string{"Cuatrimestre", "Verano", "MRI"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("reply %q does not mention %q", text, want)
+		}
+	}
+	if *lookups != 0 || jobCount(t, d, "r1") != 0 {
+		t.Fatalf("lookups=%d jobs=%d, want neither for a closed listing", *lookups, jobCount(t, d, "r1"))
+	}
+}
+
+func TestBuscarReportsEverythingClosed(t *testing.T) {
+	d, _ := refreshing(t, "r2", nil, sso.ErrEnrollmentClosed)
+
+	text := responseContent(dispatchJSON(t, d, buscarIn("r2", "3.1.050", "verano")))
+
+	if !strings.Contains(text, "ningún listado") || jobCount(t, d, "r2") != 0 {
+		t.Fatalf("reply = %q", text)
+	}
+}
+
+func TestBuscarReportsRejectedCredentials(t *testing.T) {
+	d, _ := refreshing(t, "r3", nil, sso.ErrInvalidCredentials)
+
+	text := responseContent(dispatchJSON(t, d, buscarIn("r3", "3.1.050", "verano")))
+
+	if !strings.Contains(text, "/credenciales") || jobCount(t, d, "r3") != 0 {
+		t.Fatalf("reply = %q", text)
+	}
+}
+
+// MFA accounts cannot relink; they keep working on their stored links.
+func TestBuscarFallsBackToStoredLinksWhenTheRelinkCannotRun(t *testing.T) {
+	d, _ := refreshing(t, "r4", nil, sso.ErrMFARequired)
+
+	dispatchJSON(t, d, buscarIn("r4", "3.1.050", "verano"))
+
+	if jobCount(t, d, "r4") != 1 {
+		t.Fatal("search refused because the relink could not run")
+	}
+}
+
+// The slow part (relink + portal lookups) runs deferred: the first answer is
+// the "thinking" placeholder, within Discord's deadline.
+func TestBuscarDefersTheSlowPart(t *testing.T) {
+	d, _ := refreshing(t, "r5", []sso.Periodo{sso.PeriodoVerano}, nil)
+	body, _ := json.Marshal(buscarIn("r5", "3.1.050", "verano"))
+
+	out, err := d.Dispatch(context.Background(), body)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Type != 5 || out.Deferred == nil {
+		t.Fatalf("type=%d deferred=%v, want a deferred placeholder", out.Type, out.Deferred != nil)
+	}
+}
+
+// Without credentials the modal still opens directly: a modal cannot follow a
+// deferred answer, so this path must stay immediate.
+func TestBuscarWithoutCredentialsStillOpensTheModalImmediately(t *testing.T) {
+	d := testDispatcher(t)
+	body, _ := json.Marshal(buscarIn("no-creds", "3.1.050", ""))
+
+	out, err := d.Dispatch(context.Background(), body)
+
+	if err != nil || out.Type != 9 || out.Deferred != nil {
+		t.Fatalf("type=%d deferred=%v err=%v, want the credentials modal right away", out.Type, out.Deferred != nil, err)
 	}
 }

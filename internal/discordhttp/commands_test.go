@@ -149,12 +149,20 @@ func testDispatcher(t *testing.T) CommandDispatcher {
 	t.Cleanup(func() { db.Close() })
 	return CommandDispatcher{DB: db, MasterKey: testMaster}
 }
+
+// dispatchJSON returns what the user ends up seeing: for a deferred command
+// it runs the slow part too, the way the gateway does after acknowledging.
 func dispatchJSON(t *testing.T, d CommandDispatcher, payload any) InteractionResponse {
 	t.Helper()
 	body, _ := json.Marshal(payload)
 	out, err := d.Dispatch(context.Background(), body)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.Deferred != nil {
+		if out, err = out.Deferred(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return out
 }

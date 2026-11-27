@@ -306,6 +306,7 @@ func OnSlashCommand(dispatcher Dispatcher, projections ...*Projection) func(*eve
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
 		in := base(e.GuildID(), e.ChannelID(), e.Member(), e.User())
 		in.Type = 2
+		in.ApplicationID = e.ApplicationID().String()
 		in.Data = discordhttp.InteractionData{
 			Name:    e.SlashCommandInteractionData().CommandName(),
 			Options: mapSlashOptions(e.SlashCommandInteractionData().All()),
@@ -446,7 +447,55 @@ func runInteractionPipeline(dispatcher Dispatcher, id, token string, in discordh
 
 	response := raceForResponse(ctx, completed)
 	responseStarted = true
-	return respondSafely(respond, context.Background(), id, token, response)
+	if response.Deferred == nil {
+		return respondSafely(respond, context.Background(), id, token, response)
+	}
+	run := response.Deferred
+	response.Deferred = nil
+	if err = respondSafely(respond, context.Background(), id, token, response); err != nil {
+		return err
+	}
+	return runDeferred(run, in.ApplicationID, token)
+}
+
+// deferredDeadline bounds the slow part of a deferred command. Discord keeps
+// an interaction token editable for 15 minutes; two minutes is far beyond an
+// SSO relink plus a couple of portal requests, and short enough that a hung
+// UADE never leaves the placeholder spinning for long.
+const deferredDeadline = 2 * time.Minute
+
+// editOriginal replaces a deferred placeholder. A variable so tests can
+// observe the edit without a real Discord.
+var editOriginal = func(ctx context.Context, applicationID, token string, response discordhttp.InteractionResponse) error {
+	return EditOriginal(ctx, nil, "", applicationID, token, response)
+}
+
+// runDeferred runs the slow part with its own deadline -- never the
+// interaction's, which is long gone -- and always edits the placeholder,
+// with the generic error if the work failed or panicked, so the user is
+// never left looking at "thinking" forever.
+func runDeferred(run func(context.Context) (discordhttp.InteractionResponse, error), applicationID, token string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), deferredDeadline)
+	defer cancel()
+	final := func() (response discordhttp.InteractionResponse) {
+		defer func() {
+			if recover() != nil {
+				log.Print("deferred interaction panic recovered")
+				response = discordhttp.InteractionResponse{Type: 4, Data: map[string]any{"content": internalErrorMessage}}
+			}
+		}()
+		result, err := run(ctx)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return discordhttp.InteractionResponse{Type: 4, Data: map[string]any{"content": timeoutMessage}}
+		case err != nil:
+			return discordhttp.InteractionResponse{Type: 4, Data: map[string]any{"content": internalErrorMessage}}
+		}
+		return result
+	}()
+	editCtx, editCancel := respondContext()
+	defer editCancel()
+	return editOriginal(editCtx, applicationID, token, final)
 }
 
 // respondSafely contains both ordinary response errors and callback panics.

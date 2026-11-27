@@ -780,26 +780,41 @@ func (r *Runtime) healStartURL(ctx context.Context, account string, credentials 
 	return startURL, nil
 }
 
-// relinkAndPersist runs the SSO relink and stores every period's start URL
-// it found. See healStartURL for the error handling.
+// relinkAndPersist runs the SSO relink and stores what it found. See
+// healStartURL for the error handling.
 func (r *Runtime) relinkAndPersist(ctx context.Context, account string, credentials credentialcrypto.Credentials) (sso.Result, error) {
+	return r.relinkAndPersistMarking(ctx, account, credentials, true)
+}
+
+// relinkAndPersistMarking is relinkAndPersist with control over whether a
+// failed relink changes the account's pause state.
+//
+// A successful relink is the authority on which listings are open, so every
+// slot is rewritten -- including clearing the listings the portal no longer
+// offers. Keeping a link only because it is well-formed is how a slot ended
+// up silently pointing at another listing's form (the regular-term slot
+// opening MRI), with nothing ever correcting it.
+func (r *Runtime) relinkAndPersistMarking(ctx context.Context, account string, credentials credentialcrypto.Credentials, markOnFailure bool) (sso.Result, error) {
 	client, err := sso.NewClient(r.SSOPortalURL)
 	if err != nil {
 		return sso.Result{}, err
 	}
 	result, err := r.relink(ctx, client, r.SSOPortalURL, credentials.UADEUsername, credentials.UADEPassword)
 	if err != nil {
-		switch {
-		case errors.Is(err, sso.ErrInvalidCredentials):
-			_ = r.markNeedsCredentials(ctx, account)
-		case errors.Is(err, sso.ErrMFARequired):
-			_ = r.markNeedsManualStartURL(ctx, account)
+		if markOnFailure {
+			switch {
+			case errors.Is(err, sso.ErrInvalidCredentials):
+				_ = r.markNeedsCredentials(ctx, account)
+			case errors.Is(err, sso.ErrMFARequired):
+				_ = r.markNeedsManualStartURL(ctx, account)
+			}
 		}
 		return sso.Result{}, err
 	}
 	for _, periodo := range sso.Periodos {
-		if startURL := result.For(periodo); startURL != "" {
-			credentials.SetStartURL(string(periodo), startURL)
+		startURL := result.For(periodo)
+		credentials.SetStartURL(string(periodo), startURL)
+		if startURL != "" {
 			r.clearPeriodClosed(account, periodo)
 		}
 	}
@@ -807,6 +822,37 @@ func (r *Runtime) relinkAndPersist(ctx context.Context, account string, credenti
 		return sso.Result{}, err
 	}
 	return result, nil
+}
+
+// RefreshListings relinks account and reports which enrollment listings are
+// open right now, storing their links. /buscar calls it before validating
+// anything, so the materia and turno are checked against the listing that
+// was asked for, never against a stale link that opens another one.
+//
+// It never changes the account's pause state on failure: an account on MFA
+// cannot relink and runs on a manually pasted link, and a search request
+// must not pause it. Callers fall back to the stored links when this fails
+// for any reason other than a closed enrollment period.
+func (r *Runtime) RefreshListings(ctx context.Context, account string) ([]sso.Periodo, error) {
+	var encrypted credentialcrypto.Ciphertext
+	if err := r.DB.QueryRowContext(ctx, `SELECT ciphertext,iv,auth_tag FROM credentials WHERE discord_user_id=?`, account).Scan(&encrypted.Ciphertext, &encrypted.IV, &encrypted.AuthTag); err != nil {
+		return nil, err
+	}
+	credentials, err := credentialcrypto.Decrypt(r.MasterKey, account, encrypted)
+	if err != nil {
+		return nil, err
+	}
+	result, err := r.relinkAndPersistMarking(ctx, account, credentials, false)
+	if err != nil {
+		return nil, err
+	}
+	var open []sso.Periodo
+	for _, periodo := range sso.Periodos {
+		if result.For(periodo) != "" {
+			open = append(open, periodo)
+		}
+	}
+	return open, nil
 }
 
 func periodKey(account string, periodo sso.Periodo) string {
