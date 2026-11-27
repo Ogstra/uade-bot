@@ -179,6 +179,23 @@ func main() {
 		if clientErr = client.OpenGateway(context.Background()); clientErr != nil {
 			log.Fatal(clientErr)
 		}
+		// Register the commands at boot, over REST, without waiting for the
+		// gateway's guild cache. The GuildsReady listener above only fires once
+		// every guild parses, and a single unparseable guild kept command
+		// changes from reaching Discord for weeks.
+		go func() {
+			bootCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			result, err := discordhttp.ConvergeAtBoot(bootCtx, nil, "", token, applicationID)
+			switch {
+			case err != nil:
+				log.Printf("discord command registration at boot failed: %v", err)
+			case result.GuildListErr != nil:
+				log.Printf("registered %d global discord commands at boot; guild-scoped cleanup skipped: %v", result.Commands, result.GuildListErr)
+			default:
+				log.Printf("registered %d global discord commands at boot and cleared guild-scoped copies in %d guilds", result.Commands, result.Guilds)
+			}
+		}()
 		defer client.Close(context.Background())
 		log.Printf("discord gateway connected with interaction listeners")
 	}
