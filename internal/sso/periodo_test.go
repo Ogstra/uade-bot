@@ -31,11 +31,6 @@ func TestExtractStartURLsSplitsPeriods(t *testing.T) {
 	if got[PeriodoCuatrimestre] != cuatriLink || got[PeriodoVerano] != veranoLink {
 		t.Fatalf("got %v", got)
 	}
-	// extractStartURL keeps returning the regular term even when the summer
-	// panel comes first.
-	if single, _ := extractStartURL(html); single != cuatriLink {
-		t.Fatalf("extractStartURL = %q, want %q", single, cuatriLink)
-	}
 }
 
 func TestExtractStartURLsOnlyVerano(t *testing.T) {

@@ -452,10 +452,19 @@ func signalFor(code string) string {
 	switch code {
 	case "invalid_credentials", "rate_limited", "stale_start_url", "inscripciones_cerradas":
 		return code
+	case "periodo_cerrado":
+		return signalHold
 	default:
 		return "success"
 	}
 }
+
+// signalHold leaves the account state exactly as it was. periodo_cerrado is
+// about one search's period, not the account: treating it as success would
+// clear a closed-enrollment pause and announce a reopening to a user whose
+// only searches are still waiting, and treating it as a failure would park
+// the account's searches for periods that are open.
+const signalHold = "hold"
 
 var backoffSequence = [...]time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
 
@@ -469,6 +478,8 @@ const ClosedEnrollmentRetry = 6 * time.Hour
 
 func NextBackoff(current AccountState, signal string, now time.Time) AccountState {
 	switch signal {
+	case signalHold:
+		return current
 	case "invalid_credentials":
 		return AccountState{Reason: "needs_credentials", LastPauseNotifiedReason: current.LastPauseNotifiedReason}
 	case "stale_start_url":

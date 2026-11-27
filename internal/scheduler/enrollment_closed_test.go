@@ -161,3 +161,69 @@ func TestUnannouncedPauseDoesNotAnnounceResume(t *testing.T) {
 		t.Fatalf("notifications = %d, want 0", notifier.count())
 	}
 }
+
+// periodo_cerrado means "this search's period is closed, another one may be
+// open". It says nothing about the account as a whole, so it must neither
+// clear the account's state (which would announce a reopening that did not
+// happen for this user) nor park it.
+func TestPeriodClosedLeavesTheAccountStateAlone(t *testing.T) {
+	store := newMemoryStore()
+	n := &recordingNotifier{}
+	clk := &fakeClock{now: time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)}
+	run := func(code string) {
+		s := New(1, WithStore(store), WithNotifier(n), WithClock(clk))
+		s.Add(Job{Account: "a", ID: "1", Run: outcomeRun(code)})
+		if err := s.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run("inscripciones_cerradas")
+	clk.now = clk.now.Add(ClosedEnrollmentRetry + time.Minute)
+	run("periodo_cerrado")
+
+	for _, e := range n.events {
+		if e.Kind == "account_resumed" {
+			t.Fatalf("announced a reopening to a user whose only search is still in a closed period")
+		}
+	}
+	if got := store.accounts["a"].Reason; got != "inscripciones_cerradas" {
+		t.Fatalf("Reason = %q, want inscripciones_cerradas kept", got)
+	}
+}
+
+// A healthy account whose search hits a closed period stays healthy: no
+// pause, no notification.
+func TestPeriodClosedDoesNotPauseAHealthyAccount(t *testing.T) {
+	store := newMemoryStore()
+	n := &recordingNotifier{}
+	s := New(1, WithStore(store), WithNotifier(n))
+	s.Add(Job{Account: "a", ID: "1", Run: outcomeRun("periodo_cerrado")})
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.accounts["a"].Reason != "" || n.count() != 0 {
+		t.Fatalf("state=%+v notifications=%d, want untouched", store.accounts["a"], n.count())
+	}
+}
+
+// Once the other period's search succeeds, the account really is back and
+// the reopening is announced -- by the search that is actually running.
+func TestReopeningIsAnnouncedByTheSearchThatRuns(t *testing.T) {
+	store := newMemoryStore()
+	n := &recordingNotifier{}
+	clk := &fakeClock{now: time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)}
+	run := func(code string) {
+		s := New(1, WithStore(store), WithNotifier(n), WithClock(clk))
+		s.Add(Job{Account: "a", ID: "1", Run: outcomeRun(code)})
+		_ = s.RunOnce(context.Background())
+	}
+	run("inscripciones_cerradas")
+	clk.now = clk.now.Add(ClosedEnrollmentRetry + time.Minute)
+	run("periodo_cerrado")
+	run("no_vacancies")
+
+	if n.count() != 2 || n.last().Kind != "account_resumed" {
+		t.Fatalf("events = %d last=%+v, want closure + one reopening", n.count(), n.last())
+	}
+}

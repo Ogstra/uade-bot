@@ -13,12 +13,12 @@ package sso
 // (03.3-CONTEXT.md, same principle mfa_diagnostics.go already applies):
 //   - InscribeteLinkCount/DataTipolinkValues: data-tipolink is a public site
 //     category label (confirmed live in explore-sso-flow.js and in
-//     extractStartURL's own comment, e.g. "InscripcionAsignatura" vs.
+//     extractStartURLs's own comment, e.g. "InscripcionAsignatura" vs.
 //     "Cursos Regulares Intensivos (MRI)") -- not a secret.
 //   - BootstrapTabPresent: just a boolean about page structure.
 //   - AsignaturasPanelFound/AsignaturasPanelLinkCount (03.3-22): also just a
 //     boolean and a plain count, exactly as safe as the fields above --
-//     added after 03.3-22 scoped extractStartURL's link search to the
+//     added after 03.3-22 scoped extractStartURLs's link search to the
 //     Asignaturas panel (panel.go), to distinguish a THIRD hypothesis
 //     TestRelink's original two couldn't: (A) no InscripcionAsignatura
 //     enrollment at all (InscribeteLinkCount == 0), (B) the panel exists but
@@ -61,7 +61,7 @@ type StartURLDiagnostics struct {
 
 // extractStartURLDiagnostics scans html for every a.inscribite element
 // (deliberately NOT filtered by data-tipolink="InscripcionAsignatura" --
-// unlike extractStartURL, the point here is to see every type present) and
+// unlike extractStartURLs, the point here is to see every type present) and
 // summarizes it into StartURLDiagnostics. It never panics on any input --
 // empty string, malformed HTML, or HTML with no a.inscribite element at all
 // all return the zero-ish value with InscribeteLinkCount 0. Host/Path are
@@ -93,7 +93,7 @@ func extractStartURLDiagnostics(html string) StartURLDiagnostics {
 		diag.DataTipolinkValues = values
 	}
 
-	// 03.3-22: reuse the same panel-scoping helper extractStartURL itself
+	// 03.3-22: reuse the same panel-scoping helper extractStartURLs itself
 	// uses (panel.go), so this diagnostic distinguishes "no Asignaturas
 	// panel exists at all" from "the panel exists but has no matching link
 	// inside it" -- see this file's header comment.
@@ -153,7 +153,7 @@ func newInvalidStartURLError(pageURL, html string) error {
 // StartURLDiagnosticsFrom extracts StartURLDiagnostics from err if err is
 // (or wraps) a *startURLError. It returns ok=false for any other error,
 // including the pure ErrInvalidStartURL sentinel used directly by
-// TestExtractStartURLMissingLinkFailsClosed against extractStartURL, and
+// TestExtractStartURLMissingLinkFailsClosed against extractStartURLs, and
 // nil.
 func StartURLDiagnosticsFrom(err error) (StartURLDiagnostics, bool) {
 	var sErr *startURLError

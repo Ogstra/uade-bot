@@ -198,7 +198,7 @@ func Relink(ctx context.Context, client *http.Client, portalURL, user, password 
 // navigation immediately before them), confirming both are background
 // XHR/fetch calls, not page navigations. ObtenerInscripciones's response is
 // what the shell HTML (the raw response to GET "/") never contains: the
-// a.inscribite/data-linkid markup extractStartURL searches for -- confirmed
+// a.inscribite/data-linkid markup extractStartURLs searches for -- confirmed
 // indirectly (the spike's own security constraint never logs response
 // bodies) by that response being immediately followed in the log by
 // requests for icon images that only exist inside the enrollment listing's
@@ -510,36 +510,23 @@ func continueMicrosoftChain(ctx context.Context, fetcher boundedFetcher, pageURL
 	return currentURL, currentHTML, hop, nil
 }
 
-// extractStartURL reads the enrollment start URL straight out of the
-// data-linkid attribute -- no click needed, and no Bootstrap tab activation
-// needed either: data-linkid sits in the served HTML regardless of the
-// display:none tab-pane state. It first scopes to the .panel.panel-primary
+// extractStartURLs reads each period's enrollment start URL straight out of
+// the data-linkid attribute -- no click needed, and no Bootstrap tab
+// activation needed either: data-linkid sits in the served HTML regardless of
+// the display:none tab-pane state. It scopes to every .panel.panel-primary
 // block whose own heading (.lbl-inscripciones) starts with "Asignaturas" via
-// asignaturasPanel (panel.go), then searches for the
-// a.inscribite[data-tipolink="InscripcionAsignatura"] link ONLY within that
-// panel -- data-tipolink alone is NOT unique (UADE's MRI listing carries the
+// asignaturasPanels (panel.go), and only searches for the
+// a.inscribite[data-tipolink="InscripcionAsignatura"] link inside those
+// panels -- data-tipolink alone is NOT unique (UADE's MRI listing carries the
 // exact same value and sits earlier in the DOM), so scoping by class and
 // data-tipolink without also scoping by panel silently picks MRI's link
-// instead of the correct one. This is a real production bug already fixed
-// in the earlier Node implementation (confirmed 2026-07-12) that this Go port
-// had replicated -- see panel.go's header comment. Fails closed (ErrInvalidStartURL)
-// when no Asignaturas panel exists at all, when that panel has no matching
-// link, or when the matching link has no non-empty data-linkid.
-func extractStartURL(html string) (string, error) {
-	startURLs, err := extractStartURLs(html)
-	if err != nil {
-		return "", err
-	}
-	if startURL := startURLs[PeriodoCuatrimestre]; startURL != "" {
-		return startURL, nil
-	}
-	return startURLs[PeriodoVerano], nil
-}
-
-// extractStartURLs applies extractStartURL's panel scoping to every
-// Asignaturas panel and returns the first link found for each period. Fails
-// closed (ErrInvalidStartURL) when no Asignaturas panel carries a usable
-// link at all.
+// instead of the correct one. This is a real production bug already fixed in
+// the earlier Node implementation (confirmed 2026-07-12) that this Go port had
+// replicated -- see panel.go's header comment.
+//
+// Each panel is classified by period from its heading and the first link per
+// period wins. Fails closed (ErrInvalidStartURL) when no Asignaturas panel
+// carries a usable link at all.
 func extractStartURLs(html string) (map[Periodo]string, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {

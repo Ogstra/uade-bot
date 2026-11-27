@@ -45,6 +45,16 @@ type Runtime struct {
 	// every poll. In memory only: a restart simply relinks once.
 	closedMu      sync.Mutex
 	closedPeriods map[string]time.Time
+	// now is the clock for the closed-period window. Nil means time.Now;
+	// tests inject one so the window can be exercised without waiting.
+	now func() time.Time
+}
+
+func (r *Runtime) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 type filters struct {
@@ -770,7 +780,7 @@ func (r *Runtime) periodClosed(account string, periodo sso.Periodo) bool {
 	if !ok {
 		return false
 	}
-	if time.Now().After(until) {
+	if r.clock().After(until) {
 		delete(r.closedPeriods, key)
 		return false
 	}
@@ -783,7 +793,7 @@ func (r *Runtime) markPeriodClosed(account string, periodo sso.Periodo) {
 	if r.closedPeriods == nil {
 		r.closedPeriods = make(map[string]time.Time)
 	}
-	r.closedPeriods[periodKey(account, periodo)] = time.Now().Add(scheduler.ClosedEnrollmentRetry)
+	r.closedPeriods[periodKey(account, periodo)] = r.clock().Add(scheduler.ClosedEnrollmentRetry)
 }
 
 func (r *Runtime) clearPeriodClosed(account string, periodo sso.Periodo) {

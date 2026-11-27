@@ -10,7 +10,7 @@ import (
 // TestExtractStartURLDiagnosticsZeroLinks covers hypothesis A: the final
 // portal page has no a.inscribite element at all (no filter by
 // data-tipolink -- extractStartURLDiagnostics deliberately scans ALL
-// a.inscribite elements, unlike extractStartURL).
+// a.inscribite elements, unlike extractStartURLs).
 func TestExtractStartURLDiagnosticsZeroLinks(t *testing.T) {
 	diag := extractStartURLDiagnostics(`<html><body>no inscribete links here</body></html>`)
 	if diag.InscribeteLinkCount != 0 {
@@ -216,7 +216,7 @@ func TestNewInvalidStartURLErrorHostPathAndQueryLeak(t *testing.T) {
 
 // TestStartURLDiagnosticsFromRejectsBareSentinelAndNil confirms the pure
 // sentinel ErrInvalidStartURL (still used directly by
-// TestExtractStartURLMissingLinkFailsClosed against extractStartURL) never
+// TestExtractStartURLMissingLinkFailsClosed against extractStartURLs) never
 // appears to carry diagnostics, same contract as MFADiagnosticsFrom.
 func TestStartURLDiagnosticsFromRejectsBareSentinelAndNil(t *testing.T) {
 	if _, ok := StartURLDiagnosticsFrom(ErrInvalidStartURL); ok {

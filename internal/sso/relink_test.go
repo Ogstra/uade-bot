@@ -127,7 +127,7 @@ func msLoginErrorHTML(aadstsCode string) string {
 }
 
 // landingHTML wraps both links in the real .panel.panel-primary /
-// .lbl-inscripciones panel structure extractStartURL now scopes its search
+// .lbl-inscripciones panel structure extractStartURLs now scopes its search
 // to (03.3-22) -- the decoy link sits under a heading that does NOT start
 // with "Asignaturas" (so it stays a decoy even now that panel-scoping is
 // active), and the real link sits under "Asignaturas 2do Cuatrimestre
@@ -343,7 +343,7 @@ func TestRelinkFullFlow(t *testing.T) {
 // landingHTMLMRIBeforeAsignaturas -- the MRI panel sharing the same
 // data-tipolink="InscripcionAsignatura", positioned BEFORE the Asignaturas
 // panel in the DOM -- and confirms Relink() (the full HTTP flow, not just
-// extractStartURL in isolation) extracts the Asignaturas panel's link and
+// extractStartURLs in isolation) extracts the Asignaturas panel's link and
 // never the MRI panel's, despite DOM order.
 func TestRelinkExtractsAsignaturasLinkNotMRIPanel(t *testing.T) {
 	portalMux := http.NewServeMux()
@@ -1052,9 +1052,9 @@ func TestRelinkMergesAjaxPartialDiagnosticsWithShell(t *testing.T) {
 }
 
 // TestExtractStartURLMissingLinkFailsClosed is a direct unit test of
-// extractStartURL against HTML with no matching InscripcionAsignatura link.
+// extractStartURLs against HTML with no matching InscripcionAsignatura link.
 func TestExtractStartURLMissingLinkFailsClosed(t *testing.T) {
-	if _, err := extractStartURL(`<html><body>no link here</body></html>`); !errors.Is(err, ErrInvalidStartURL) {
+	if _, err := cuatrimestreStartURL(`<html><body>no link here</body></html>`); !errors.Is(err, ErrInvalidStartURL) {
 		t.Fatalf("err = %v, want ErrInvalidStartURL", err)
 	}
 }

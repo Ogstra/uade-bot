@@ -99,8 +99,3 @@ func panelLabel(panel *goquery.Selection) string {
 	}
 	return strings.TrimSpace(label.Text())
 }
-
-// asignaturasPanel returns the first Asignaturas panel of any period.
-func asignaturasPanel(doc *goquery.Document) *goquery.Selection {
-	return asignaturasPanels(doc).First()
-}

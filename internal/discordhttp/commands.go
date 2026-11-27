@@ -450,10 +450,11 @@ func (d CommandDispatcher) materializePendingSearchResult(ctx context.Context, u
 				return jobCreation{}, err
 			}
 		}
-		inserted, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,'active',?)`, userID, filtersJSON, filters.MateriaCodigo, channelID, guildID, label, now)
+		periodo := string(sso.ParsePeriodo(filters.Periodo))
+		inserted, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,periodo,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,?,'active',?)`, userID, filtersJSON, filters.MateriaCodigo, periodo, channelID, guildID, label, now)
 		if err != nil {
 			tx.Rollback()
-			existing, findErr := d.findExistingJob(ctx, userID, guildID.String, filters.MateriaCodigo)
+			existing, findErr := d.findExistingJob(ctx, userID, guildID.String, filters.MateriaCodigo, periodo)
 			if findErr != nil || existing == "" {
 				return jobCreation{}, err
 			}
@@ -475,9 +476,16 @@ func (d CommandDispatcher) materializePendingSearchResult(ctx context.Context, u
 	}
 }
 
-func (d CommandDispatcher) findExistingJob(ctx context.Context, userID, guildID, code string) (string, error) {
+func duplicateSearchMessage(code, periodo, existing string) string {
+	return fmt.Sprintf("La materia `%s` ya está siendo monitoreada en esta ubicación para %s (búsqueda #%s).", code, sso.ParsePeriodo(periodo).Label(), existing)
+}
+
+// findExistingJob looks up the search with the same identity: user, server,
+// materia and period. The period is part of it because a materia can be
+// searched in the regular term and in summer at the same time.
+func (d CommandDispatcher) findExistingJob(ctx context.Context, userID, guildID, code, periodo string) (string, error) {
 	var id string
-	err := d.DB.QueryRowContext(ctx, `SELECT id FROM jobs WHERE discord_user_id=? AND COALESCE(guild_id,'')=? AND materia_code=? ORDER BY id LIMIT 1`, userID, guildID, code).Scan(&id)
+	err := d.DB.QueryRowContext(ctx, `SELECT id FROM jobs WHERE discord_user_id=? AND COALESCE(guild_id,'')=? AND materia_code=? AND periodo=? ORDER BY id LIMIT 1`, userID, guildID, code, string(sso.ParsePeriodo(periodo))).Scan(&id)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -598,10 +606,10 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	if active >= 10 {
 		return card(cardWarning, "Ya tenés 10 búsquedas activas o pausadas."), nil
 	}
-	if existing, err := d.findExistingJob(ctx, userID, guildID, code); err != nil {
+	if existing, err := d.findExistingJob(ctx, userID, guildID, code, periodo); err != nil {
 		return InteractionResponse{}, err
 	} else if existing != "" {
-		return message(fmt.Sprintf("La materia `%s` ya está siendo monitoreada en esta ubicación (búsqueda #%s).", code, existing)), nil
+		return message(duplicateSearchMessage(code, periodo, existing)), nil
 	}
 	materiaName, resolveErr := d.resolveMateriaName(ctx, userID, code, periodo)
 	if resolveErr != nil {
@@ -621,12 +629,12 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 			return InteractionResponse{}, err
 		}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,'active',?)`, userID, string(filters), code, nullable(channelID), nullable(guildID), label, now)
+	result, err := tx.ExecContext(ctx, `INSERT INTO jobs(discord_user_id,filtros_json,materia_code,periodo,channel_id,guild_id,label,status,created_at) VALUES(?,?,?,?,?,?,?,'active',?)`, userID, string(filters), code, periodo, nullable(channelID), nullable(guildID), label, now)
 	if err != nil {
 		tx.Rollback()
-		existing, findErr := d.findExistingJob(ctx, userID, guildID, code)
+		existing, findErr := d.findExistingJob(ctx, userID, guildID, code, periodo)
 		if findErr == nil && existing != "" {
-			return message(fmt.Sprintf("La materia `%s` ya está siendo monitoreada en esta ubicación (búsqueda #%s).", code, existing)), nil
+			return message(duplicateSearchMessage(code, periodo, existing)), nil
 		}
 		return InteractionResponse{}, err
 	}
@@ -643,9 +651,21 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	return card(cardSuccess, summary+"\n**Monitoreo:** activo"), nil
 }
 
+// resolveMateriaName returns the materia's name and, when it has to ask UADE,
+// confirms the materia is offered in periodo.
+//
+// The materias cache is keyed by code alone. A name is the same in every
+// period, but being offered is not: the cache is only trusted for the regular
+// term, where it has always been used. A summer search always goes to the
+// summer catalog, otherwise a code cached from a regular-term search would
+// create a summer search for a materia not taught in summer, which then
+// fails silently on every poll.
 func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code, periodo string) (string, error) {
 	var cached string
-	err := d.DB.QueryRowContext(ctx, `SELECT nombre FROM materias WHERE codigo=?`, code).Scan(&cached)
+	var err error = sql.ErrNoRows
+	if sso.ParsePeriodo(periodo) == sso.PeriodoCuatrimestre {
+		err = d.DB.QueryRowContext(ctx, `SELECT nombre FROM materias WHERE codigo=?`, code).Scan(&cached)
+	}
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}

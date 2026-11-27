@@ -119,7 +119,7 @@ func migrateSearchIdentity(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	hasColumn := false
+	hasColumn, hasPeriodo := false, false
 	for rows.Next() {
 		var cid, notNull, primaryKey int
 		var name, kind string
@@ -129,14 +129,21 @@ func migrateSearchIdentity(db *sql.DB) error {
 			return err
 		}
 		hasColumn = hasColumn || name == "materia_code"
+		hasPeriodo = hasPeriodo || name == "periodo"
 	}
 	if err = rows.Close(); err != nil {
 		return err
 	}
 
-	statements := make([]string, 0, 4)
+	statements := make([]string, 0, 8)
 	if !hasColumn {
 		statements = append(statements, "ALTER TABLE jobs ADD COLUMN materia_code TEXT")
+	}
+	// The same materia can be offered in the regular term and in summer, so
+	// the period is part of a search's identity. Every search created before
+	// periods existed is the regular term, which is exactly the default.
+	if !hasPeriodo {
+		statements = append(statements, "ALTER TABLE jobs ADD COLUMN periodo TEXT NOT NULL DEFAULT 'cuatrimestre'")
 	}
 	statements = append(statements,
 		`UPDATE jobs SET materia_code = CASE
@@ -152,6 +159,18 @@ func migrateSearchIdentity(db *sql.DB) error {
 			END
 		END
 		WHERE materia_code IS NULL`,
+		// Summer searches carry their period in filtros_json; reflect it in
+		// the column so the identity below can tell them apart.
+		`UPDATE jobs SET periodo = 'verano'
+		 WHERE periodo <> 'verano'
+		   AND json_valid(filtros_json)
+		   AND lower(trim(json_extract(filtros_json, '$.periodo'))) = 'verano'`,
+		// The previous identity ignored the period. It has to go before the
+		// dedupe below runs, and the dedupe itself has to compare periods:
+		// this whole migration runs on every start, so comparing without the
+		// period would delete a summer search as a "duplicate" of the
+		// regular-term one on the next plain restart.
+		`DROP INDEX IF EXISTS idx_jobs_search_identity`,
 		`DELETE FROM jobs AS duplicate
 		 WHERE duplicate.materia_code IS NOT NULL
 		   AND EXISTS (
@@ -159,10 +178,11 @@ func migrateSearchIdentity(db *sql.DB) error {
 			 WHERE keeper.discord_user_id = duplicate.discord_user_id
 			   AND COALESCE(keeper.guild_id, '') = COALESCE(duplicate.guild_id, '')
 			   AND keeper.materia_code = duplicate.materia_code
+			   AND keeper.periodo = duplicate.periodo
 			   AND keeper.id < duplicate.id
 		   )`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_search_identity
-		 ON jobs(discord_user_id, COALESCE(guild_id, ''), materia_code)
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_search_identity_periodo
+		 ON jobs(discord_user_id, COALESCE(guild_id, ''), materia_code, periodo)
 		 WHERE materia_code IS NOT NULL`,
 	)
 	return migrateStatements(db, statements)

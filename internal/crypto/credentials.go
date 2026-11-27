@@ -65,6 +65,13 @@ func deriveUserKey(masterHex, userID string) ([]byte, error) {
 }
 
 func Encrypt(masterHex, userID string, values Credentials) (Ciphertext, error) {
+	return encryptJSON(masterHex, userID, values)
+}
+
+// encryptJSON seals any JSON-encodable value under userID's derived key.
+// Encrypt is its only production caller; tests use it to produce ciphertexts
+// in shapes Credentials no longer has, to prove old stored rows still decrypt.
+func encryptJSON(masterHex, userID string, values any) (Ciphertext, error) {
 	key, err := deriveUserKey(masterHex, userID)
 	if err != nil {
 		return Ciphertext{}, err

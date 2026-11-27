@@ -8,6 +8,7 @@ import (
 	"time"
 
 	credentialcrypto "github.com/Ogstra/uade-bot/internal/crypto"
+	"github.com/Ogstra/uade-bot/internal/scheduler"
 	"github.com/Ogstra/uade-bot/internal/sso"
 )
 
@@ -105,5 +106,33 @@ func TestCuatrimestreSearchWaitsWhileOnlyVeranoIsOpen(t *testing.T) {
 	}
 	if stored := storedCredentials(t, db, account); stored.UADEStartURLVerano != veranoStartURL {
 		t.Fatalf("verano link = %q, want it stored by the relink", stored.UADEStartURLVerano)
+	}
+}
+
+// The closed-period skip lasts one ClosedEnrollmentRetry window, measured on
+// the runtime's clock so the window itself is testable: the search is skipped
+// inside it and retried as soon as it ends.
+func TestClosedPeriodSkipExpiresAfterTheRetryWindow(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	now := time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)
+	runtime.now = func() time.Time { return now }
+
+	runtime.markPeriodClosed("acct", sso.PeriodoVerano)
+
+	now = now.Add(scheduler.ClosedEnrollmentRetry - time.Minute)
+	if !runtime.periodClosed("acct", sso.PeriodoVerano) {
+		t.Fatal("skip ended before the retry window")
+	}
+	now = now.Add(2 * time.Minute)
+	if runtime.periodClosed("acct", sso.PeriodoVerano) {
+		t.Fatal("skip still active after the retry window")
+	}
+	if runtime.periodClosed("acct", sso.PeriodoCuatrimestre) {
+		t.Fatal("closing one period skipped the other")
 	}
 }

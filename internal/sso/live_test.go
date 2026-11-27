@@ -69,7 +69,7 @@ package sso
 //     state before requesting another round of code changes.
 //   - Hypothesis B ("selector bug"): DataTipolinkValues contains other
 //     types (e.g. "CursosMRI") but never "InscripcionAsignatura" -- that IS
-//     a concrete lead for a follow-up plan to adjust extractStartURL's
+//     a concrete lead for a follow-up plan to adjust extractStartURLs's
 //     filter, informed by the real values observed here.
 //
 // The fifth attempt returned inscribeteLinkCount=0 -- hypothesis A,
@@ -80,9 +80,9 @@ package sso
 // Regulares Intensivos) listing's link carries the exact same value and
 // sits earlier in the DOM, so an unscoped selector silently picks MRI's
 // link instead. explore-sso-flow.js (the source 03.3-14 ported
-// extractStartURL from) predates that fix and never mentions it, so Go's
+// extractStartURLs from) predates that fix and never mentions it, so Go's
 // port reintroduced the already-fixed Node bug. 03.3-22 (sixth reopening)
-// ported the real fix: extractStartURL now scopes its search to the
+// ported the real fix: extractStartURLs now scopes its search to the
 // .panel.panel-primary whose own .lbl-inscripciones heading starts with
 // "Asignaturas", exactly like Node's asignaturasPanelLocator/
 // inscripcionLinkLocator, with a regression test reproducing the MRI-

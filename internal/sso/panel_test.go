@@ -39,9 +39,9 @@ func TestExtractStartURL(t *testing.T) {
 </div>
 </body></html>`
 
-		got, err := extractStartURL(html)
+		got, err := cuatrimestreStartURL(html)
 		if err != nil {
-			t.Fatalf("extractStartURL error: %v", err)
+			t.Fatalf("cuatrimestreStartURL error: %v", err)
 		}
 		if got != asignaturasLinkID {
 			t.Fatalf("got %q, want %q", got, asignaturasLinkID)
@@ -68,9 +68,9 @@ func TestExtractStartURL(t *testing.T) {
 </div>
 </body></html>`
 
-		got, err := extractStartURL(html)
+		got, err := cuatrimestreStartURL(html)
 		if err != nil {
-			t.Fatalf("extractStartURL error: %v", err)
+			t.Fatalf("cuatrimestreStartURL error: %v", err)
 		}
 		if got != asignaturasLinkID {
 			t.Fatalf("got %q, want %q", got, asignaturasLinkID)
@@ -102,9 +102,9 @@ func TestExtractStartURL(t *testing.T) {
 </div>
 </body></html>`
 
-		got, err := extractStartURL(html)
+		got, err := cuatrimestreStartURL(html)
 		if err != nil {
-			t.Fatalf("extractStartURL error: %v", err)
+			t.Fatalf("cuatrimestreStartURL error: %v", err)
 		}
 		if got == mriDecoyLinkID {
 			t.Fatalf("got the MRI panel's link %q, want the Asignaturas panel's link %q -- regression of the real MRI-panel production bug", got, asignaturasLinkID)
@@ -126,9 +126,23 @@ func TestExtractStartURL(t *testing.T) {
 </div>
 </body></html>`
 
-		_, err := extractStartURL(html)
+		_, err := cuatrimestreStartURL(html)
 		if !errors.Is(err, ErrInvalidStartURL) {
 			t.Fatalf("err = %v, want ErrInvalidStartURL", err)
 		}
 	})
+}
+
+// cuatrimestreStartURL is the regular-term link extractStartURLs found, with
+// no fallback to another period: a test asking for the regular term must
+// fail when only summer is present.
+func cuatrimestreStartURL(html string) (string, error) {
+	urls, err := extractStartURLs(html)
+	if err != nil {
+		return "", err
+	}
+	if urls[PeriodoCuatrimestre] == "" {
+		return "", ErrInvalidStartURL
+	}
+	return urls[PeriodoCuatrimestre], nil
 }
