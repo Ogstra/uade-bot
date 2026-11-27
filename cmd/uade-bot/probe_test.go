@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	credentialcrypto "github.com/Ogstra/uade-bot/internal/crypto"
 	"github.com/Ogstra/uade-bot/internal/sso"
 	"github.com/Ogstra/uade-bot/internal/store"
+	"github.com/Ogstra/uade-bot/internal/uade"
 )
 
 const (
@@ -199,5 +205,47 @@ func TestProbeNamesTheHostOfARefusedRedirect(t *testing.T) {
 	assertNoSecrets(t, out)
 	if strings.Contains(out, "Login.aspx") {
 		t.Fatalf("redirect path leaked:\n%s", out)
+	}
+}
+
+// The shape of a transport error names where it died without its text: a
+// *url.Error's message is the full request URL, param= included.
+func TestErrorShapeNeverIncludesTheURL(t *testing.T) {
+	inner := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+	err := fmt.Errorf("uade request: %w", &url.Error{Op: "Get", URL: "https://inscripcionespia.uade.edu.ar/x?param=" + probeParam, Err: inner})
+
+	shape := errorShape(err)
+
+	for _, want := range []string{"*url.Error", "op=read", "connection reset", "falló el pedido"} {
+		if !strings.Contains(shape, want) {
+			t.Fatalf("shape %q missing %q", shape, want)
+		}
+	}
+	if strings.Contains(shape, probeParam) || strings.Contains(shape, "param=") || strings.Contains(shape, "inscripcionespia") {
+		t.Fatalf("shape leaks the URL: %q", shape)
+	}
+}
+
+func TestErrorShapeTellsABodyReadFailure(t *testing.T) {
+	if shape := errorShape(io.ErrUnexpectedEOF); !strings.Contains(shape, "leyendo el cuerpo") || !strings.Contains(shape, "unexpected EOF") {
+		t.Fatalf("shape = %q", shape)
+	}
+}
+
+// HTTP/1.1 only: the documented net/http switch is an empty TLSNextProto.
+func TestForceHTTP1DisablesHTTP2(t *testing.T) {
+	client, err := uade.NewClient("https://inscripcionespia.uade.edu.ar")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	forceHTTP1(client)
+
+	transport, ok := client.HTTP.Transport.(*http.Transport)
+	if !ok || transport.ForceAttemptHTTP2 || transport.TLSNextProto == nil || len(transport.TLSNextProto) != 0 {
+		t.Fatalf("transport = %+v, want HTTP/2 disabled", client.HTTP.Transport)
+	}
+	if client.HTTP.CheckRedirect == nil || client.HTTP.Jar == nil {
+		t.Fatal("forcing HTTP/1.1 dropped the redirect guard or the cookie jar")
 	}
 }

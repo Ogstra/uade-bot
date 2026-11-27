@@ -194,7 +194,28 @@ func probeListing(ctx context.Context, out io.Writer, title, startURL string, cr
 	elapsed := time.Since(began).Round(time.Millisecond)
 	if err != nil {
 		fmt.Fprintf(out, "formulario: %s (%v)\n", describeFetchErr(err), elapsed)
-		return probeOutcome{authRejected: errors.Is(err, uade.ErrAuth)}
+		fmt.Fprintf(out, "detalle: %s\n", errorShape(err))
+		if errors.Is(err, uade.ErrAuth) {
+			return probeOutcome{authRejected: true}
+		}
+		// Go negotiates HTTP/2 when the server offers it; IIS is known to
+		// reset authenticated requests over HTTP/2. Same request, HTTP/1.1.
+		retry, cerr := uade.NewClient(start.Scheme + "://" + start.Host)
+		if cerr != nil {
+			return probeOutcome{}
+		}
+		retry.SkipBasicAuth = skipAuth
+		forceHTTP1(retry)
+		began = time.Now()
+		html, err = retry.Fetch(ctx, startURL, creds.UADEUsername, creds.UADEPassword)
+		elapsed = time.Since(began).Round(time.Millisecond)
+		if err != nil {
+			fmt.Fprintf(out, "con HTTP/1.1: %s (%v)\n", describeFetchErr(err), elapsed)
+			fmt.Fprintf(out, "detalle: %s\n", errorShape(err))
+			return probeOutcome{authRejected: errors.Is(err, uade.ErrAuth)}
+		}
+		fmt.Fprintf(out, "con HTTP/1.1: OK (%v) -- el problema es HTTP/2\n", elapsed)
+		client = retry
 	}
 	turnos := uade.ParseTurnos(html)
 	if len(turnos) == 0 {
@@ -269,4 +290,49 @@ func describeRelinkErr(err error) string {
 	default:
 		return "error al hablar con el portal"
 	}
+}
+
+// forceHTTP1 makes client speak HTTP/1.1 only. An empty, non-nil
+// TLSNextProto map is net/http's documented switch to disable HTTP/2.
+func forceHTTP1(client *uade.Client) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	client.HTTP.Transport = transport
+}
+
+// errorShape describes an error by the types in its chain and, for network
+// errors, the failing operation -- enough to tell where a request died
+// (before any response, while reading the body, an HTTP/2 stream reset)
+// without ever printing an error's text, which for *url.Error includes the
+// full request URL and its param=.
+func errorShape(err error) string {
+	var parts []string
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		part := fmt.Sprintf("%T", e)
+		var op *net.OpError
+		var errno syscall.Errno
+		switch {
+		case errors.As(e, &op) && e == error(op):
+			part += "(op=" + op.Op + ")"
+		case errors.As(e, &errno) && e == error(errno):
+			part += "(" + errno.Error() + ")"
+		case e == io.EOF:
+			part += "(EOF)"
+		case e == io.ErrUnexpectedEOF:
+			part += "(unexpected EOF)"
+		}
+		parts = append(parts, part)
+		if len(parts) >= 8 {
+			break
+		}
+	}
+	shape := strings.Join(parts, " > ")
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		shape += " [falló el pedido, antes o durante la respuesta]"
+	} else {
+		shape += " [falló leyendo el cuerpo de la respuesta]"
+	}
+	return shape
 }
