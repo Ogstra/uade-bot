@@ -44,6 +44,11 @@ type MFADiagnostics struct {
 	// secrets, and are safe to log; the VALUES behind those keys never are.
 	// nil when the last page Relink saw had no $Config at all.
 	ConfigKeys []string
+
+	// AuthMethods are the second-factor methods the account offers
+	// (PhoneAppNotification, PhoneAppOTP, OneWaySMS, ...): identifiers only,
+	// never the masked phone number that sits next to each one.
+	AuthMethods []string
 }
 
 // extractAADSTSCode returns the first bare AADSTS\d+ token found in html, or
@@ -80,9 +85,10 @@ func (e *mfaRequiredError) Unwrap() error {
 // this function -- this diagnostic must never block the real error path.
 func newMFARequiredError(pageURL, html string, hops int) error {
 	diag := MFADiagnostics{
-		AADSTSCode: extractAADSTSCode(html),
-		Hops:       hops,
-		ConfigKeys: extractMicrosoftConfigKeyNames(html),
+		AADSTSCode:  extractAADSTSCode(html),
+		Hops:        hops,
+		ConfigKeys:  extractMicrosoftConfigKeyNames(html),
+		AuthMethods: extractMicrosoftAuthMethods(html),
 	}
 	if u, err := url.Parse(pageURL); err == nil {
 		diag.Host = u.Hostname()

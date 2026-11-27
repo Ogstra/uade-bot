@@ -261,3 +261,26 @@ func TestProbeShowsNoTransportDetailForAStatusAnswer(t *testing.T) {
 		t.Fatalf("transport detail printed for a 401:\n%s", out)
 	}
 }
+
+// What an MFA account reports: the methods and whether the push-approval flow
+// is present, nothing else.
+func TestDescribeMFAReportsMethodsAndFlowOnly(t *testing.T) {
+	lines := strings.Join(describeMFA(sso.MFADiagnostics{
+		AADSTSCode:  "AADSTS50076",
+		AuthMethods: []string{"PhoneAppNotification", "PhoneAppOTP"},
+		ConfigKeys:  []string{"arrUserProofs", "sFT", "urlBeginAuth", "urlEndAuth"},
+	}), "\n")
+
+	for _, want := range []string{"AADSTS50076", "PhoneAppNotification, PhoneAppOTP", "BeginAuth/EndAuth: sí"} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("output %q missing %q", lines, want)
+		}
+	}
+}
+
+func TestDescribeMFAWithoutAMethodList(t *testing.T) {
+	lines := strings.Join(describeMFA(sso.MFADiagnostics{}), "\n")
+	if !strings.Contains(lines, "ninguno informado") || !strings.Contains(lines, "BeginAuth/EndAuth: no") {
+		t.Fatalf("output = %q", lines)
+	}
+}

@@ -110,6 +110,11 @@ func runProbeAuth(args []string, deps probeDeps, out io.Writer) int {
 	result, err := deps.relink(ctx, ssoClient, portal, creds.UADEUsername, creds.UADEPassword)
 	if err != nil {
 		fmt.Fprintf(out, "relink falló: %s\n", describeRelinkErr(err))
+		if diag, ok := sso.MFADiagnosticsFrom(err); ok {
+			for _, line := range describeMFA(diag) {
+				fmt.Fprintln(out, line)
+			}
+		}
 		return 1
 	}
 	var open []string
@@ -343,4 +348,34 @@ func errorShape(err error) string {
 		shape += " [falló leyendo el cuerpo de la respuesta]"
 	}
 	return shape
+}
+
+// describeMFA is what building second-factor support needs to know about an
+// account: which methods Microsoft offers it and whether the page runs the
+// push-approval flow. Identifiers and flags only -- never the masked phone,
+// the flow token or any other value from the page.
+func describeMFA(diag sso.MFADiagnostics) []string {
+	lines := []string{}
+	if diag.AADSTSCode != "" {
+		lines = append(lines, "código de Microsoft: "+diag.AADSTSCode)
+	}
+	methods := "ninguno informado por la página"
+	if len(diag.AuthMethods) > 0 {
+		methods = strings.Join(diag.AuthMethods, ", ")
+	}
+	lines = append(lines, "métodos de segundo factor: "+methods)
+	hasKey := func(name string) bool {
+		for _, key := range diag.ConfigKeys {
+			if key == name {
+				return true
+			}
+		}
+		return false
+	}
+	push := "no"
+	if hasKey("urlBeginAuth") && hasKey("urlEndAuth") {
+		push = "sí"
+	}
+	lines = append(lines, "flujo de aprobación BeginAuth/EndAuth: "+push)
+	return lines
 }

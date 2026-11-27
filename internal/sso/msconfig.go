@@ -17,6 +17,7 @@ package sso
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -150,4 +151,40 @@ func extractMicrosoftConfigKeyNames(html string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// authMethodIdentifier is the only shape a second-factor method id may have
+// to leave the page: Microsoft's own enum names (PhoneAppNotification,
+// PhoneAppOTP, OneWaySMS, ...). A phone number, a token or anything with
+// digits or spaces can never match.
+var authMethodIdentifier = regexp.MustCompile(`^[A-Za-z]{2,40}$`)
+
+// extractMicrosoftAuthMethods returns the distinct second-factor methods the
+// MFA page offers, from $Config.arrUserProofs, in page order. Only the method
+// identifiers: every entry also carries the masked phone number ("display"),
+// which is never read here.
+func extractMicrosoftAuthMethods(html string) []string {
+	raw, err := extractMicrosoftConfigJSON(html)
+	if err != nil {
+		return nil
+	}
+	var config struct {
+		Proofs []struct {
+			AuthMethodID string `json:"authMethodId"`
+		} `json:"arrUserProofs"`
+	}
+	if json.Unmarshal([]byte(raw), &config) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var methods []string
+	for _, proof := range config.Proofs {
+		id := proof.AuthMethodID
+		if !authMethodIdentifier.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		methods = append(methods, id)
+	}
+	return methods
 }
