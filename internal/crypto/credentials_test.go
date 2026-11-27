@@ -3,7 +3,7 @@ package crypto
 import "testing"
 
 func TestEncryptDecryptRoundTrip(t *testing.T) {
-	c, err := Encrypt("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "123", Credentials{"u", "p", "https://x"})
+	c, err := Encrypt("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "123", Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: "https://x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,7 +17,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 }
 
 func TestDecryptRejectsWrongUser(t *testing.T) {
-	c, _ := Encrypt("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "123", Credentials{"u", "p", ""})
+	c, _ := Encrypt("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "123", Credentials{UADEUsername: "u", UADEPassword: "p"})
 	if _, err := Decrypt("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "999", c); err == nil {
 		t.Fatal("expected auth failure")
 	}

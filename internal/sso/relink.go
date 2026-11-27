@@ -40,9 +40,31 @@ const maxMicrosoftHops = 4
 
 var loginTriggerPattern = regexp.MustCompile(`(?i)iniciar\s*sesi[oó]n`)
 
+// ErrPeriodClosed reports that the portal has enrollment open for some
+// period, just not the one that was asked for (for example the summer
+// listing is open while the regular term is not). Unlike
+// ErrEnrollmentClosed it is not a reason to park the whole account: the
+// account's searches for the open period keep running.
+var ErrPeriodClosed = errors.New("uade has no enrollment open for the requested period")
+
 type Result struct {
+	// StartURL is the regular-term (cuatrimestre) link, kept for callers
+	// that predate periods. It is empty when only another period is open.
 	StartURL string
-	Manual   bool
+	// StartURLs holds every valid start URL found, by period.
+	StartURLs map[Periodo]string
+	Manual    bool
+}
+
+// For returns the start URL for periodo, or "" when that period had no link.
+func (r Result) For(periodo Periodo) string {
+	if url := r.StartURLs[periodo]; url != "" {
+		return url
+	}
+	if periodo == PeriodoCuatrimestre {
+		return r.StartURL
+	}
+	return ""
 }
 
 func MicrosoftEmail(username string) string {
@@ -142,7 +164,7 @@ func Relink(ctx context.Context, client *http.Client, portalURL, user, password 
 		extractionHTML = html + ajaxHTML
 	}
 
-	startURL, err := extractStartURL(extractionHTML)
+	startURLs, err := extractStartURLs(extractionHTML)
 	if err != nil {
 		// newInvalidStartURLError enriches the sentinel with non-sensitive
 		// diagnostics (a.inscribite count, distinct data-tipolink values,
@@ -152,10 +174,15 @@ func Relink(ctx context.Context, client *http.Client, portalURL, user, password 
 		// itself -- see start_url_diagnostics.go).
 		return Result{}, newInvalidStartURLError(pageURL, extractionHTML)
 	}
-	if !ValidStartURL(startURL) {
+	for periodo, startURL := range startURLs {
+		if !ValidStartURL(startURL) {
+			delete(startURLs, periodo)
+		}
+	}
+	if len(startURLs) == 0 {
 		return Result{}, newInvalidStartURLError(pageURL, extractionHTML)
 	}
-	return Result{StartURL: startURL}, nil
+	return Result{StartURL: startURLs[PeriodoCuatrimestre], StartURLs: startURLs}, nil
 }
 
 // fetchInscripcionesPartial replicates two same-origin AJAX GET requests a
@@ -499,21 +526,42 @@ func continueMicrosoftChain(ctx context.Context, fetcher boundedFetcher, pageURL
 // when no Asignaturas panel exists at all, when that panel has no matching
 // link, or when the matching link has no non-empty data-linkid.
 func extractStartURL(html string) (string, error) {
+	startURLs, err := extractStartURLs(html)
+	if err != nil {
+		return "", err
+	}
+	if startURL := startURLs[PeriodoCuatrimestre]; startURL != "" {
+		return startURL, nil
+	}
+	return startURLs[PeriodoVerano], nil
+}
+
+// extractStartURLs applies extractStartURL's panel scoping to every
+// Asignaturas panel and returns the first link found for each period. Fails
+// closed (ErrInvalidStartURL) when no Asignaturas panel carries a usable
+// link at all.
+func extractStartURLs(html string) (map[Periodo]string, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
-		return "", ErrInvalidStartURL
+		return nil, ErrInvalidStartURL
 	}
-	panel := asignaturasPanel(doc)
-	if panel.Length() == 0 {
-		return "", ErrInvalidStartURL
+	found := make(map[Periodo]string)
+	asignaturasPanels(doc).Each(func(_ int, panel *goquery.Selection) {
+		periodo := panelPeriodo(panelLabel(panel))
+		if found[periodo] != "" {
+			return
+		}
+		link := panel.Find(inscripcionAsignaturaLinkSelector).First()
+		if link.Length() == 0 {
+			return
+		}
+		startURL, exists := link.Attr("data-linkid")
+		if exists && strings.TrimSpace(startURL) != "" {
+			found[periodo] = startURL
+		}
+	})
+	if len(found) == 0 {
+		return nil, ErrInvalidStartURL
 	}
-	link := panel.Find(inscripcionAsignaturaLinkSelector).First()
-	if link.Length() == 0 {
-		return "", ErrInvalidStartURL
-	}
-	startURL, exists := link.Attr("data-linkid")
-	if !exists || strings.TrimSpace(startURL) == "" {
-		return "", ErrInvalidStartURL
-	}
-	return startURL, nil
+	return found, nil
 }

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,6 +38,13 @@ type Runtime struct {
 	// real UADE/Microsoft host; production wiring defaults it to sso.Relink.
 	relink          func(ctx context.Context, client *http.Client, portalURL, user, password string) (sso.Result, error)
 	catalogResolver func(context.Context, credentialcrypto.Credentials, string) (string, error)
+
+	// closedPeriods remembers, per account and period, until when a relink
+	// found enrollment open for another period but not this one. Searches
+	// for that period skip the portal until then instead of relinking on
+	// every poll. In memory only: a restart simply relinks once.
+	closedMu      sync.Mutex
+	closedPeriods map[string]time.Time
 }
 
 type filters struct {
@@ -45,6 +53,9 @@ type filters struct {
 	Turno          string   `json:"turno"`
 	Dias           []string `json:"dias"`
 	SedesExcluidas []string `json:"sedesExcluidas"`
+	// Periodo is "verano" for the summer listing; empty or "cuatrimestre"
+	// for the regular term (every search created before periods existed).
+	Periodo string `json:"periodo,omitempty"`
 }
 
 type discordSender interface {
@@ -380,7 +391,7 @@ func NewRuntime(parent context.Context, db *sql.DB, masterKey, discordToken, sso
 
 // ResolveMateria decrypts the account credentials and performs the bounded
 // UADE catalog lookup used by /buscar before the job becomes scheduler-visible.
-func (r *Runtime) ResolveMateria(ctx context.Context, account, code string) (string, error) {
+func (r *Runtime) ResolveMateria(ctx context.Context, account, code, periodo string) (string, error) {
 	var encrypted credentialcrypto.Ciphertext
 	if err := r.DB.QueryRowContext(ctx, `SELECT ciphertext,iv,auth_tag FROM credentials WHERE discord_user_id=?`, account).Scan(&encrypted.Ciphertext, &encrypted.IV, &encrypted.AuthTag); err != nil {
 		return "", err
@@ -389,6 +400,17 @@ func (r *Runtime) ResolveMateria(ctx context.Context, account, code string) (str
 	if err != nil {
 		return "", err
 	}
+	selected := sso.ParsePeriodo(periodo)
+	if _, err = parseStartURL(credentials.StartURLFor(string(selected))); err != nil {
+		healed, healErr := r.healStartURL(ctx, account, credentials, selected)
+		if healErr != nil {
+			return "", healErr
+		}
+		credentials.SetStartURL(string(selected), healed)
+	}
+	// The catalog lookup always reads UADEStartURL; point it at the
+	// requested period's listing.
+	credentials.UADEStartURL = credentials.StartURLFor(string(selected))
 	resolver := r.catalogResolver
 	if resolver == nil {
 		resolver = r.resolveMateriaCatalog
@@ -489,7 +511,7 @@ func (r *Runtime) PrepareAccount(ctx context.Context, account string) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.healStartURL(combined, account, credentials)
+	_, err = r.relinkAndPersist(combined, account, credentials)
 	return err
 }
 
@@ -556,13 +578,18 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 	if err = json.Unmarshal([]byte(rawFilters), &selected); err != nil {
 		return scheduler.Outcome{}, errors.New("invalid stored filters")
 	}
+	periodo := sso.ParsePeriodo(selected.Periodo)
+	if r.periodClosed(account, periodo) {
+		return scheduler.Outcome{Code: "periodo_cerrado", MateriaCodigo: selected.MateriaCodigo}, nil
+	}
 	credentials, err := credentialcrypto.Decrypt(r.MasterKey, account, encrypted)
 	if err != nil {
 		return scheduler.Outcome{Code: "invalid_credentials"}, nil
 	}
-	start, err := parseStartURL(credentials.UADEStartURL)
+	startURL := credentials.StartURLFor(string(periodo))
+	start, err := parseStartURL(startURL)
 	if err != nil {
-		healed, healErr := r.healStartURL(ctx, account, credentials)
+		healed, healErr := r.healStartURL(ctx, account, credentials, periodo)
 		if healErr != nil {
 			// sso.ErrInvalidCredentials means Microsoft rejected the
 			// password outright (not MFA) -- reuse the exact same
@@ -591,6 +618,11 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 			if sso.EnrollmentClosed(healErr) {
 				return scheduler.Outcome{Code: "inscripciones_cerradas"}, nil
 			}
+			// Another period is open, just not this search's one. Only
+			// this search waits; the account keeps running the rest.
+			if errors.Is(healErr, sso.ErrPeriodClosed) {
+				return scheduler.Outcome{Code: "periodo_cerrado", MateriaCodigo: selected.MateriaCodigo}, nil
+			}
 			// Covers every other healStartURL failure mode, including
 			// sso.ErrMFARequired -- markNeedsManualStartURL (called inside
 			// healStartURL) already recorded the manual-action state; the
@@ -598,8 +630,8 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 			// pausing + notifying the account.
 			return scheduler.Outcome{Code: "stale_start_url"}, nil
 		}
-		credentials.UADEStartURL = healed
-		start, err = parseStartURL(credentials.UADEStartURL)
+		startURL = healed
+		start, err = parseStartURL(startURL)
 		if err != nil {
 			return scheduler.Outcome{Code: "stale_start_url"}, nil
 		}
@@ -608,14 +640,14 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 	if err != nil {
 		return scheduler.Outcome{}, err
 	}
-	outcome := client.Search(ctx, credentials.UADEStartURL, credentials.UADEUsername, credentials.UADEPassword, uade.SearchFilters{MateriaCodigo: selected.MateriaCodigo, Ofrecimiento: selected.Ofrecimiento, Turno: selected.Turno, Dias: selected.Dias}, selected.SedesExcluidas)
+	outcome := client.Search(ctx, startURL, credentials.UADEUsername, credentials.UADEPassword, uade.SearchFilters{MateriaCodigo: selected.MateriaCodigo, Ofrecimiento: selected.Ofrecimiento, Turno: selected.Turno, Dias: selected.Dias}, selected.SedesExcluidas)
 	code := string(outcome.Code)
 	if outcome.Code == uade.OutcomeStaleURL {
 		// Search infers staleness from the page it got back (no search form
 		// means no usable link), which is also exactly what a closed
 		// enrollment period looks like from here. Only the portal itself can
 		// tell the two apart, so ask it before blaming the user's link.
-		code = r.resolveStaleOutcome(ctx, account, credentials)
+		code = r.resolveStaleOutcome(ctx, account, credentials, periodo)
 	}
 	converted := scheduler.Outcome{
 		Code:          code,
@@ -644,10 +676,13 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 // The relink costs a handful of requests and only runs on the stale branch,
 // which is rare outside a closed period -- and during a closed period the
 // account is parked on ClosedEnrollmentRetry, so this is not a hot path.
-func (r *Runtime) resolveStaleOutcome(ctx context.Context, account string, credentials credentialcrypto.Credentials) string {
-	if _, err := r.healStartURL(ctx, account, credentials); err != nil {
+func (r *Runtime) resolveStaleOutcome(ctx context.Context, account string, credentials credentialcrypto.Credentials, periodo sso.Periodo) string {
+	if _, err := r.healStartURL(ctx, account, credentials, periodo); err != nil {
 		if sso.EnrollmentClosed(err) {
 			return "inscripciones_cerradas"
+		}
+		if errors.Is(err, sso.ErrPeriodClosed) {
+			return "periodo_cerrado"
 		}
 		return "stale_start_url"
 	}
@@ -676,10 +711,30 @@ func parseStartURL(raw string) (*url.URL, error) {
 // real blocker instead of a generic staleness code. Either mark* call's own
 // error is intentionally swallowed so it never shadows the original relink
 // error returned to the caller.
-func (r *Runtime) healStartURL(ctx context.Context, account string, credentials credentialcrypto.Credentials) (string, error) {
-	client, err := sso.NewClient(r.SSOPortalURL)
+//
+// The relink reads every period's link at once and persists all of them;
+// when the portal has enrollment open for another period but not periodo it
+// returns sso.ErrPeriodClosed and remembers that for ClosedEnrollmentRetry.
+func (r *Runtime) healStartURL(ctx context.Context, account string, credentials credentialcrypto.Credentials, periodo sso.Periodo) (string, error) {
+	result, err := r.relinkAndPersist(ctx, account, credentials)
 	if err != nil {
 		return "", err
+	}
+	startURL := result.For(periodo)
+	if startURL == "" {
+		r.markPeriodClosed(account, periodo)
+		return "", sso.ErrPeriodClosed
+	}
+	r.clearPeriodClosed(account, periodo)
+	return startURL, nil
+}
+
+// relinkAndPersist runs the SSO relink and stores every period's start URL
+// it found. See healStartURL for the error handling.
+func (r *Runtime) relinkAndPersist(ctx context.Context, account string, credentials credentialcrypto.Credentials) (sso.Result, error) {
+	client, err := sso.NewClient(r.SSOPortalURL)
+	if err != nil {
+		return sso.Result{}, err
 	}
 	result, err := r.relink(ctx, client, r.SSOPortalURL, credentials.UADEUsername, credentials.UADEPassword)
 	if err != nil {
@@ -689,13 +744,52 @@ func (r *Runtime) healStartURL(ctx context.Context, account string, credentials 
 		case errors.Is(err, sso.ErrMFARequired):
 			_ = r.markNeedsManualStartURL(ctx, account)
 		}
-		return "", err
+		return sso.Result{}, err
 	}
-	credentials.UADEStartURL = result.StartURL
+	for _, periodo := range []sso.Periodo{sso.PeriodoCuatrimestre, sso.PeriodoVerano} {
+		if startURL := result.For(periodo); startURL != "" {
+			credentials.SetStartURL(string(periodo), startURL)
+			r.clearPeriodClosed(account, periodo)
+		}
+	}
 	if err = r.persistStartURL(ctx, account, credentials); err != nil {
-		return "", err
+		return sso.Result{}, err
 	}
-	return result.StartURL, nil
+	return result, nil
+}
+
+func periodKey(account string, periodo sso.Periodo) string {
+	return account + "|" + string(periodo)
+}
+
+func (r *Runtime) periodClosed(account string, periodo sso.Periodo) bool {
+	r.closedMu.Lock()
+	defer r.closedMu.Unlock()
+	key := periodKey(account, periodo)
+	until, ok := r.closedPeriods[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(r.closedPeriods, key)
+		return false
+	}
+	return true
+}
+
+func (r *Runtime) markPeriodClosed(account string, periodo sso.Periodo) {
+	r.closedMu.Lock()
+	defer r.closedMu.Unlock()
+	if r.closedPeriods == nil {
+		r.closedPeriods = make(map[string]time.Time)
+	}
+	r.closedPeriods[periodKey(account, periodo)] = time.Now().Add(scheduler.ClosedEnrollmentRetry)
+}
+
+func (r *Runtime) clearPeriodClosed(account string, periodo sso.Periodo) {
+	r.closedMu.Lock()
+	defer r.closedMu.Unlock()
+	delete(r.closedPeriods, periodKey(account, periodo))
 }
 
 // persistStartURL re-encrypts credentials (with its freshly-healed start

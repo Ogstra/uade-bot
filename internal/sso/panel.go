@@ -38,20 +38,69 @@ const (
 // used (getByText(/^Asignaturas/i)).
 var asignaturasLabelPattern = regexp.MustCompile(`(?i)^Asignaturas`)
 
-// asignaturasPanel returns the first .panel.panel-primary block whose own
-// .lbl-inscripciones descendant text (trimmed) matches asignaturasLabelPattern
-// -- deliberately excludes any panel whose heading starts with something
-// else (MRI, Cambios/Bajas, etc.) even though some of those panels' links
-// share the same data-tipolink value. Never nil; Length() == 0 when no panel
-// matches, same contract as any other goquery search already in this
-// package. A panel with no .lbl-inscripciones descendant at all never
-// matches.
-func asignaturasPanel(doc *goquery.Document) *goquery.Selection {
+// Periodo names which enrollment listing a search targets. UADE shows one
+// "Asignaturas ..." panel per open period -- "Asignaturas 1er Cuatrimestre
+// 2027" for the regular term and "Asignaturas Verano 2027" for the summer
+// courses -- and each panel carries its own start URL. The Período control
+// inside the enrollment form is disabled, so the only way to search a given
+// period is to start from that period's link.
+type Periodo string
+
+const (
+	PeriodoCuatrimestre Periodo = "cuatrimestre"
+	PeriodoVerano       Periodo = "verano"
+)
+
+// ParsePeriodo maps a stored or user-supplied value to a Periodo. Anything
+// that is not "verano" (including the empty value of searches created before
+// periods existed) is the regular term.
+func ParsePeriodo(raw string) Periodo {
+	if strings.EqualFold(strings.TrimSpace(raw), string(PeriodoVerano)) {
+		return PeriodoVerano
+	}
+	return PeriodoCuatrimestre
+}
+
+// Label is the user-facing name of the period.
+func (p Periodo) Label() string {
+	if p == PeriodoVerano {
+		return "Verano"
+	}
+	return "Cuatrimestre"
+}
+
+var veranoLabelPattern = regexp.MustCompile(`(?i)\bverano\b`)
+
+// panelPeriodo classifies an Asignaturas panel heading by period.
+func panelPeriodo(label string) Periodo {
+	if veranoLabelPattern.MatchString(label) {
+		return PeriodoVerano
+	}
+	return PeriodoCuatrimestre
+}
+
+// asignaturasPanels returns every .panel.panel-primary block whose own
+// .lbl-inscripciones descendant text (trimmed) matches
+// asignaturasLabelPattern, in DOM order -- deliberately excludes any panel
+// whose heading starts with something else (MRI, Cambios/Bajas, etc.) even
+// though some of those panels' links share the same data-tipolink value.
+// Never nil; Length() == 0 when no panel matches. A panel with no
+// .lbl-inscripciones descendant at all never matches.
+func asignaturasPanels(doc *goquery.Document) *goquery.Selection {
 	return doc.Find(asignaturasPanelSelector).FilterFunction(func(_ int, panel *goquery.Selection) bool {
-		label := panel.Find(asignaturasLabelSelector).First()
-		if label.Length() == 0 {
-			return false
-		}
-		return asignaturasLabelPattern.MatchString(strings.TrimSpace(label.Text()))
-	}).First()
+		return asignaturasLabelPattern.MatchString(panelLabel(panel))
+	})
+}
+
+func panelLabel(panel *goquery.Selection) string {
+	label := panel.Find(asignaturasLabelSelector).First()
+	if label.Length() == 0 {
+		return ""
+	}
+	return strings.TrimSpace(label.Text())
+}
+
+// asignaturasPanel returns the first Asignaturas panel of any period.
+func asignaturasPanel(doc *goquery.Document) *goquery.Selection {
+	return asignaturasPanels(doc).First()
 }

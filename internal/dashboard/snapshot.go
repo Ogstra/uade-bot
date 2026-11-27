@@ -430,6 +430,9 @@ func outcomeCode(code string, count, total *int) Outcome {
 		// Neutral, not warning: nothing is wrong and nobody has to act. It
 		// reads next to "Sin vacantes" rather than next to the failures.
 		return Outcome{code, "Inscripciones cerradas", "neutral", count, total}
+	case "periodo_cerrado":
+		// Another period is open, just not this search's one.
+		return Outcome{code, "Período cerrado", "neutral", count, total}
 	case "found":
 		return Outcome{code, "Vacantes encontradas", "healthy", count, total}
 	default:

@@ -97,10 +97,12 @@ func extractStartURLDiagnostics(html string) StartURLDiagnostics {
 	// uses (panel.go), so this diagnostic distinguishes "no Asignaturas
 	// panel exists at all" from "the panel exists but has no matching link
 	// inside it" -- see this file's header comment.
-	panel := asignaturasPanel(doc)
-	diag.AsignaturasPanelFound = panel.Length() > 0
+	// Counted across every period's Asignaturas panel: enrollment is only
+	// closed when none of them carries a link.
+	panels := asignaturasPanels(doc)
+	diag.AsignaturasPanelFound = panels.Length() > 0
 	if diag.AsignaturasPanelFound {
-		diag.AsignaturasPanelLinkCount = panel.Find(inscripcionAsignaturaLinkSelector).Length()
+		diag.AsignaturasPanelLinkCount = panels.Find(inscripcionAsignaturaLinkSelector).Length()
 	}
 
 	return diag

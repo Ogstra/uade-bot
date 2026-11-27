@@ -115,8 +115,10 @@ type CommandDispatcher struct {
 	OnAccountActivated func(account, excludeJobID string)
 	OnJobsChanged      func()
 	SendChannel        func(channelID, content string) error
-	ResolveMateria     func(context.Context, string, string) (string, error)
-	IdentityResolver   IdentityResolver
+	// ResolveMateria(ctx, userID, code, periodo) looks the materia up in the
+	// catalog of the given period ("verano" or "cuatrimestre").
+	ResolveMateria   func(context.Context, string, string, string) (string, error)
+	IdentityResolver IdentityResolver
 	// DBPath is the resolved UADE_DB_PATH (see cmd/uade-bot/main.go), used to
 	// measure the SQLite file's size for /admin-stats via sysStats.
 	DBPath string
@@ -276,9 +278,14 @@ func credentialsModal() InteractionResponse {
 // for an account marked needs_new_start_url after the automatic SSO relink
 // hit an MFA challenge (03.3-15). It never uses a DM.
 func manualLinkModal() InteractionResponse {
-	fields := []any{map[string]any{"type": 1, "components": []any{map[string]any{
-		"type": 4, "custom_id": "start_url", "label": "Pegá tu link de inscripción", "style": 1, "required": true,
-	}}}}
+	fields := []any{
+		map[string]any{"type": 1, "components": []any{map[string]any{
+			"type": 4, "custom_id": "start_url", "label": "Link de inscripción (cuatrimestre)", "style": 1, "required": false,
+		}}},
+		map[string]any{"type": 1, "components": []any{map[string]any{
+			"type": 4, "custom_id": "start_url_verano", "label": "Link de inscripción de verano (opcional)", "style": 1, "required": false,
+		}}},
+	}
 	return InteractionResponse{Type: 9, Data: map[string]any{
 		"custom_id": "sso_manual_link", "title": "Link de inscripción UADE", "components": fields,
 	}}
@@ -414,7 +421,7 @@ func (d CommandDispatcher) materializePendingSearchResult(ctx context.Context, u
 			return jobCreation{}, err
 		}
 		filters := parseJobFilters(filtersJSON)
-		materiaName, err := d.resolveMateriaName(ctx, userID, filters.MateriaCodigo)
+		materiaName, err := d.resolveMateriaName(ctx, userID, filters.MateriaCodigo, filters.Periodo)
 		if err != nil {
 			return jobCreation{}, err
 		}
@@ -495,14 +502,20 @@ func (d CommandDispatcher) readCredentials(ctx context.Context, userID string) (
 func (d CommandDispatcher) submitManualStartURL(ctx context.Context, userID string, raw json.RawMessage) (InteractionResponse, error) {
 	values := modalValues(raw)
 	link := strings.TrimSpace(values["start_url"])
-	if !sso.ValidStartURL(link) {
+	linkVerano := strings.TrimSpace(values["start_url_verano"])
+	if (link == "" && linkVerano == "") || (link != "" && !sso.ValidStartURL(link)) || (linkVerano != "" && !sso.ValidStartURL(linkVerano)) {
 		return card(cardWarning, "Ese link no parece válido. Tiene que ser el link completo de inscripcionespia.uade.edu.ar con param=."), nil
 	}
 	creds, err := d.readCredentials(ctx, userID)
 	if err != nil {
 		return InteractionResponse{}, err
 	}
-	creds.UADEStartURL = link
+	if link != "" {
+		creds.UADEStartURL = link
+	}
+	if linkVerano != "" {
+		creds.UADEStartURLVerano = linkVerano
+	}
 	encrypted, err := credentialcrypto.Encrypt(d.MasterKey, userID, creds)
 	if err != nil {
 		return InteractionResponse{}, err
@@ -557,7 +570,8 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	turno := stringOption(options, "turno")
 	ofrecimiento := stringOption(options, "ofrecimiento")
 	sedes := csvValues(stringOption(options, "sedes_excluidas"), false)
-	filters, _ := json.Marshal(map[string]any{"materiaCodigo": code, "turno": turno, "ofrecimiento": ofrecimiento, "dias": dias, "sedesExcluidas": sedes})
+	periodo := string(sso.ParsePeriodo(stringOption(options, "periodo")))
+	filters, _ := json.Marshal(map[string]any{"materiaCodigo": code, "turno": turno, "ofrecimiento": ofrecimiento, "dias": dias, "sedesExcluidas": sedes, "periodo": periodo})
 	label := stringOption(options, "etiqueta")
 	if label == "" {
 		label = code
@@ -589,8 +603,11 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	} else if existing != "" {
 		return message(fmt.Sprintf("La materia `%s` ya está siendo monitoreada en esta ubicación (búsqueda #%s).", code, existing)), nil
 	}
-	materiaName, resolveErr := d.resolveMateriaName(ctx, userID, code)
+	materiaName, resolveErr := d.resolveMateriaName(ctx, userID, code, periodo)
 	if resolveErr != nil {
+		if errors.Is(resolveErr, sso.ErrPeriodClosed) {
+			return card(cardWarning, fmt.Sprintf("UADE no tiene abierta la inscripción de %s en este momento, así que no pude validar la materia. No creé la búsqueda.", sso.ParsePeriodo(periodo).Label())), nil
+		}
 		return card(cardDanger, "No pude validar esa materia en UADE. No creé la búsqueda; volvé a intentar."), nil
 	}
 	now := time.Now().UnixMilli()
@@ -622,11 +639,11 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 			d.OnJobCreated(strconv.FormatInt(id, 10))
 		}
 	}
-	summary := filterSummaryBlock(label, code, materiaName, turno, ofrecimiento, dias, sedes)
+	summary := filterSummaryBlock(label, code, materiaName, turno, ofrecimiento, dias, sedes, periodo)
 	return card(cardSuccess, summary+"\n**Monitoreo:** activo"), nil
 }
 
-func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code string) (string, error) {
+func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code, periodo string) (string, error) {
 	var cached string
 	err := d.DB.QueryRowContext(ctx, `SELECT nombre FROM materias WHERE codigo=?`, code).Scan(&cached)
 	if err != nil && err != sql.ErrNoRows {
@@ -647,7 +664,7 @@ func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code 
 	if d.ResolveMateria == nil {
 		return "", nil
 	}
-	name, err := d.ResolveMateria(ctx, userID, code)
+	name, err := d.ResolveMateria(ctx, userID, code, periodo)
 	if err != nil {
 		return "", err
 	}

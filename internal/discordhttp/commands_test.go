@@ -34,7 +34,7 @@ func TestCredentialsActivationPreparesBeforePendingMaterialization(t *testing.T)
 		prepared.Store(true)
 		return nil
 	}
-	d.ResolveMateria = func(context.Context, string, string) (string, error) {
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) {
 		if !prepared.Load() {
 			t.Fatal("resolved pending materia before account preparation")
 		}
@@ -69,7 +69,7 @@ func TestBuscarDuplicateReturnsExistingAndNotifiesExactlyOnce(t *testing.T) {
 	seedCredentials(t, d, "dupe-owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
 	var callbacks atomic.Int32
 	d.OnJobCreated = func(string) { callbacks.Add(1) }
-	d.ResolveMateria = func(context.Context, string, string) (string, error) { return "ÁLGEBRA", nil }
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { return "ÁLGEBRA", nil }
 	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}}
 	first := dispatchJSON(t, d, command("dupe-owner", "buscar", "0", options))
 	if !strings.Contains(responseContent(first), "Monitoreo") {
@@ -105,7 +105,7 @@ func TestPendingReplacementDuringResolutionRetriesCurrentVersion(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	d.ResolveMateria = func(_ context.Context, _ string, code string) (string, error) {
+	d.ResolveMateria = func(_ context.Context, _ string, code, _ string) (string, error) {
 		if code == "3.1.050" {
 			once.Do(func() { close(started) })
 			<-release
@@ -736,7 +736,7 @@ func TestBuscarResolvesMateriaPersistsBeforeCallbackAndConfirmsMonitoring(t *tes
 	d := testDispatcher(t)
 	seedCredentials(t, d, "owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
 	resolveCalls := 0
-	d.ResolveMateria = func(_ context.Context, user, code string) (string, error) {
+	d.ResolveMateria = func(_ context.Context, user, code, _ string) (string, error) {
 		resolveCalls++
 		if user != "owner" || code != "3.1.050" {
 			t.Fatalf("resolver args=%s/%s", user, code)
@@ -772,7 +772,7 @@ func TestBuscarResolvesMateriaPersistsBeforeCallbackAndConfirmsMonitoring(t *tes
 
 func TestBuscarPendingResolvesMateriaAfterCredentialsBeforeCreatingJob(t *testing.T) {
 	d := testDispatcher(t)
-	d.ResolveMateria = func(_ context.Context, user, code string) (string, error) {
+	d.ResolveMateria = func(_ context.Context, user, code, _ string) (string, error) {
 		if user != "pending-owner" || code != "3.1.050" {
 			t.Fatalf("resolver args=%s/%s", user, code)
 		}
@@ -1268,8 +1268,8 @@ func TestCredencialesShowsManualLinkModalWhenAccountNeedsNewStartURL(t *testing.
 		t.Fatalf("custom_id = %v, want sso_manual_link", data["custom_id"])
 	}
 	components := data["components"].([]any)
-	if len(components) != 1 {
-		t.Fatalf("modal tiene %d campos, want 1", len(components))
+	if len(components) != 2 {
+		t.Fatalf("modal tiene %d campos, want 2", len(components))
 	}
 }
 

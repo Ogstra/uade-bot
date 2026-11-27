@@ -103,7 +103,7 @@ func TestStaleSearchResultIsReclassifiedWhenThePortalSaysClosed(t *testing.T) {
 		return sso.Result{}, fmt.Errorf("relink: %w", sso.ErrEnrollmentClosed)
 	}
 
-	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL})
+	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL}, sso.PeriodoCuatrimestre)
 
 	if got != "inscripciones_cerradas" {
 		t.Fatalf("outcome = %q, want inscripciones_cerradas", got)
@@ -126,7 +126,7 @@ func TestStaleSearchResultStaysStaleWhenRelinkCannotHelp(t *testing.T) {
 		return sso.Result{Manual: true}, sso.ErrMFARequired
 	}
 
-	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL})
+	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL}, sso.PeriodoCuatrimestre)
 
 	if got != "stale_start_url" {
 		t.Fatalf("outcome = %q, want stale_start_url", got)
@@ -151,7 +151,7 @@ func TestStaleSearchResultDowngradesToTransientWhenRelinkSucceeds(t *testing.T) 
 		return sso.Result{StartURL: healed}, nil
 	}
 
-	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL})
+	got := runtime.resolveStaleOutcome(context.Background(), account, credentialcrypto.Credentials{UADEUsername: "u", UADEPassword: "p", UADEStartURL: validStartURL}, sso.PeriodoCuatrimestre)
 
 	if got != "search_failed" {
 		t.Fatalf("outcome = %q, want search_failed (no pause, retried next cycle)", got)

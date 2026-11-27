@@ -807,7 +807,7 @@ func TestRuntimeResolveMateriaDecryptsCredentialsAndUsesCatalogResolver(t *testi
 		}
 		return "Física II", nil
 	}
-	name, err := runtime.ResolveMateria(context.Background(), "owner", "3.1.050")
+	name, err := runtime.ResolveMateria(context.Background(), "owner", "3.1.050", "")
 	if err != nil || name != "Física II" {
 		t.Fatalf("ResolveMateria=%q,%v", name, err)
 	}

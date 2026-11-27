@@ -1,0 +1,109 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"testing"
+	"time"
+
+	credentialcrypto "github.com/Ogstra/uade-bot/internal/crypto"
+	"github.com/Ogstra/uade-bot/internal/sso"
+)
+
+const veranoStartURL = "https://inscripcionespia.uade.edu.ar/InscripcionClaseBuscar.aspx?param=verano"
+
+func storedCredentials(t *testing.T, db *sql.DB, account string) credentialcrypto.Credentials {
+	t.Helper()
+	var encrypted credentialcrypto.Ciphertext
+	if err := db.QueryRow(`SELECT ciphertext,iv,auth_tag FROM credentials WHERE discord_user_id=?`, account).Scan(&encrypted.Ciphertext, &encrypted.IV, &encrypted.AuthTag); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := credentialcrypto.Decrypt(testMasterKey, account, encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return credentials
+}
+
+// A summer search with no stored summer link relinks, stores the summer link
+// next to the regular one and does not touch the regular one.
+func TestVeranoSearchRelinksAndStoresVeranoLink(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	const account = "user-verano"
+	seedRuntimeAccount(t, db, account, "u", "p", validStartURL)
+
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	calls := 0
+	runtime.relink = func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		calls++
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoVerano: veranoStartURL}}, nil
+	}
+
+	credentials := storedCredentials(t, db, account)
+	got, err := runtime.healStartURL(context.Background(), account, credentials, sso.PeriodoVerano)
+	if err != nil {
+		t.Fatalf("healStartURL: %v", err)
+	}
+	if got != veranoStartURL {
+		t.Fatalf("got %q, want %q", got, veranoStartURL)
+	}
+	stored := storedCredentials(t, db, account)
+	if stored.UADEStartURLVerano != veranoStartURL {
+		t.Fatalf("verano link = %q, want %q", stored.UADEStartURLVerano, veranoStartURL)
+	}
+	if stored.UADEStartURL != validStartURL {
+		t.Fatalf("regular link = %q, want it untouched (%q)", stored.UADEStartURL, validStartURL)
+	}
+	if calls != 1 {
+		t.Fatalf("relink calls = %d, want 1", calls)
+	}
+}
+
+// When only the summer listing is open, a regular-term search reports
+// periodo_cerrado (no account pause) and is skipped without relinking again
+// on the next poll.
+func TestCuatrimestreSearchWaitsWhileOnlyVeranoIsOpen(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	const account = "user-only-verano"
+	seedRuntimeAccount(t, db, account, "u", "p", "https://inscripcionespia.uade.edu.ar/InscripcionClaseBuscar.aspx")
+	jobID := seedRuntimeJob(t, db, account, `{"materiaCodigo":"3.1.050","ofrecimiento":"curricular","turno":"Noche","dias":["LU"]}`)
+
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	calls := 0
+	runtime.relink = func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		calls++
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoVerano: veranoStartURL}}, nil
+	}
+
+	for i := 0; i < 2; i++ {
+		outcome, err := runtime.poll(context.Background(), jobID, account)
+		if err != nil {
+			t.Fatalf("poll: %v", err)
+		}
+		if outcome.Code != "periodo_cerrado" {
+			t.Fatalf("poll %d: outcome = %q, want periodo_cerrado", i, outcome.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("relink calls = %d, want 1 (second poll must use the cached closure)", calls)
+	}
+	var reason sql.NullString
+	if err = db.QueryRow(`SELECT pause_reason FROM users WHERE discord_user_id=?`, account).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason.String != "" {
+		t.Fatalf("pause_reason = %q, want none: the account's summer searches must keep running", reason.String)
+	}
+	if stored := storedCredentials(t, db, account); stored.UADEStartURLVerano != veranoStartURL {
+		t.Fatalf("verano link = %q, want it stored by the relink", stored.UADEStartURLVerano)
+	}
+}

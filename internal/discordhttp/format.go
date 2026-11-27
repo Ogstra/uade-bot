@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Ogstra/uade-bot/internal/sso"
 )
 
 // jobFilters mirrors the filtros_json shape already written by buscar()
@@ -20,6 +22,7 @@ type jobFilters struct {
 	Ofrecimiento   string
 	Dias           []string
 	SedesExcluidas []string
+	Periodo        string
 }
 
 // parseJobFilters decodes filtros_json. Invalid or empty JSON produces the
@@ -32,6 +35,7 @@ func parseJobFilters(raw string) jobFilters {
 		Ofrecimiento   string   `json:"ofrecimiento"`
 		Dias           []string `json:"dias"`
 		SedesExcluidas []string `json:"sedesExcluidas"`
+		Periodo        string   `json:"periodo"`
 	}
 	_ = json.Unmarshal([]byte(raw), &x)
 	return jobFilters{
@@ -40,6 +44,7 @@ func parseJobFilters(raw string) jobFilters {
 		Ofrecimiento:   x.Ofrecimiento,
 		Dias:           x.Dias,
 		SedesExcluidas: x.SedesExcluidas,
+		Periodo:        x.Periodo,
 	}
 }
 
@@ -73,6 +78,9 @@ func formatJobChoiceLabel(label string, filters jobFilters, materiaNombre string
 		}
 	}
 	turnoDias := strings.TrimSpace(filters.Turno + " " + strings.Join(filters.Dias, "/"))
+	if sso.ParsePeriodo(filters.Periodo) == sso.PeriodoVerano {
+		turnoDias = strings.TrimSpace(turnoDias + " (Verano)")
+	}
 
 	var detail string
 	switch {
@@ -167,6 +175,8 @@ func lastOutcomeLine(ctx context.Context, db *sql.DB, jobID int64, code string) 
 		return "fallo la busqueda"
 	case "inscripciones_cerradas":
 		return "inscripciones cerradas"
+	case "periodo_cerrado":
+		return "inscripcion de este periodo cerrada"
 	case "found":
 		var vacancyCount, totalCupos sql.NullInt64
 		err := db.QueryRowContext(ctx, `SELECT vacancy_count, total_cupos FROM poll_outcome_history WHERE job_id=? ORDER BY recorded_at DESC, id DESC LIMIT 1`, jobID).Scan(&vacancyCount, &totalCupos)
@@ -227,7 +237,7 @@ func filterValidDias(value string) []string {
 // filterSummaryBlock arma el mismo resumen de filtros que Node's
 // searchCreatedMessage produce como `base` (messages.js L57-64), sin el
 // sufijo de pausa/credenciales que arma el caller aparte.
-func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento string, dias, sedes []string) string {
+func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento string, dias, sedes []string, periodo ...string) string {
 	block := fmt.Sprintf("**Busqueda creada:** %s\n**Materia:** `%s`", label, materiaCodigo)
 	if materiaNombre != "" {
 		block += fmt.Sprintf(" - %s", materiaNombre)
@@ -235,6 +245,9 @@ func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento
 	block += fmt.Sprintf("\n**Turno:** %s\n**Ofrecimiento:** %s\n**Dias:** %s", turno, ofrecimiento, strings.Join(dias, ", "))
 	if len(sedes) > 0 {
 		block += fmt.Sprintf("\n**Sedes excluidas:** %s", strings.Join(sedes, ", "))
+	}
+	if len(periodo) > 0 && periodo[0] != "" {
+		block += fmt.Sprintf("\n**Periodo:** %s", sso.ParsePeriodo(periodo[0]).Label())
 	}
 	return block
 }

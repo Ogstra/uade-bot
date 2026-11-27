@@ -19,7 +19,33 @@ type Credentials struct {
 	UADEUsername string `json:"uadeUsername"`
 	UADEPassword string `json:"uadePassword"`
 	UADEStartURL string `json:"uadeStartUrl"`
+	// UADEStartURLVerano is the start URL of the summer-course listing
+	// ("Asignaturas Verano ..."). Empty until a relink or the user provides
+	// one; old ciphertexts without the field decode with it empty.
+	UADEStartURLVerano string `json:"uadeStartUrlVerano,omitempty"`
 }
+
+// periodoVerano mirrors sso.PeriodoVerano without importing sso.
+const periodoVerano = "verano"
+
+// StartURLFor returns the stored start URL for periodo ("verano" or anything
+// else for the regular term).
+func (c Credentials) StartURLFor(periodo string) string {
+	if periodo == periodoVerano {
+		return c.UADEStartURLVerano
+	}
+	return c.UADEStartURL
+}
+
+// SetStartURL stores startURL as the link for periodo.
+func (c *Credentials) SetStartURL(periodo, startURL string) {
+	if periodo == periodoVerano {
+		c.UADEStartURLVerano = startURL
+		return
+	}
+	c.UADEStartURL = startURL
+}
+
 type Ciphertext struct {
 	Ciphertext string `json:"ciphertext"`
 	IV         string `json:"iv"`

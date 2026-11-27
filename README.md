@@ -9,7 +9,7 @@ Incluye un dashboard web local de solo lectura para el operador.
 | Comando | Qué hace |
 |---|---|
 | `/credenciales` | Carga o rota tus credenciales de UADE |
-| `/buscar` | Crea una búsqueda por materia, turno, días y sedes |
+| `/buscar` | Crea una búsqueda por materia, turno, días, sedes y período (cuatrimestre o verano) |
 | `/estado` | Lista tus búsquedas activas |
 | `/pausar`, `/reanudar`, `/detener` | Controlan una búsqueda |
 | `/microsoft` | Iniciar sesión con tu cuenta de Microsoft por código, sin dar la contraseña |

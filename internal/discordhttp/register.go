@@ -36,9 +36,11 @@ func GlobalCommands() []globalCommand {
 		opt("turno", "Turno a buscar", true, false), opt("ofrecimiento", "Tipo de ofrecimiento", true, false),
 		opt("dias", "Dias separados por coma: LU,MA,MI,JU,VI,SA", true, false),
 		opt("sedes_excluidas", "Sedes a excluir, separadas por coma", false, false), opt("etiqueta", "Nombre corto para reconocer esta busqueda", false, false),
+		opt("periodo", "Cuatrimestre regular o materias de verano (por defecto cuatrimestre)", false, false),
 	}
 	buscar[1]["choices"] = []map[string]string{{"name": "Mañana", "value": "Mañana"}, {"name": "Tarde", "value": "Tarde"}, {"name": "Noche", "value": "Noche"}, {"name": "Intensivo", "value": "Intensivo"}, {"name": "Online", "value": "Online"}}
 	buscar[2]["choices"] = []map[string]string{{"name": "Curricular", "value": "curricular"}, {"name": "Optativa", "value": "optativa"}}
+	buscar[6]["choices"] = []map[string]string{{"name": "Cuatrimestre", "value": "cuatrimestre"}, {"name": "Verano", "value": "verano"}}
 	job := func(description string) []commandOption {
 		return []commandOption{opt("busqueda", description, true, true)}
 	}
