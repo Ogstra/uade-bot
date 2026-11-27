@@ -21,6 +21,10 @@ type Client struct {
 	BaseURL       string
 	AllowedOrigin string
 	MaxBodyBytes  int64
+	// SkipBasicAuth sends no Authorization header at all. Only the portal
+	// probe (uade-bot probe-auth) sets it, to learn whether the enrollment
+	// site still needs the password when given a valid start URL.
+	SkipBasicAuth bool
 }
 
 func NewClient(baseURL string) (*Client, error) {
@@ -56,7 +60,9 @@ func (c *Client) Fetch(ctx context.Context, path, username, password string) (st
 	if err != nil {
 		return "", err
 	}
-	req.SetBasicAuth(username, password)
+	if !c.SkipBasicAuth {
+		req.SetBasicAuth(username, password)
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("uade request: %w", err)

@@ -62,6 +62,10 @@ func checkRuntimeMode(raw string) error {
 }
 
 func main() {
+	// Diagnostic subcommand, run by hand on the server: see probe.go.
+	if len(os.Args) > 1 && os.Args[1] == "probe-auth" {
+		os.Exit(runProbeAuth(os.Args[2:], defaultProbeDeps(os.Getenv), os.Stdout))
+	}
 	path := os.Getenv("UADE_DB_PATH")
 	if path == "" {
 		path = "data/uade.db"

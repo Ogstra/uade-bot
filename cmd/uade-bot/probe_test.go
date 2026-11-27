@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	credentialcrypto "github.com/Ogstra/uade-bot/internal/crypto"
+	"github.com/Ogstra/uade-bot/internal/sso"
+	"github.com/Ogstra/uade-bot/internal/store"
+)
+
+const (
+	probeKey      = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	probeUser     = "397468303326707724"
+	probeUsername = "alumno-secreto"
+	probePassword = "PasswordSecreta123"
+	probeParam    = "PARAMSECRETO"
+)
+
+func probeDB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "uade.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	enc, err := credentialcrypto.Encrypt(probeKey, probeUser, credentialcrypto.Credentials{UADEUsername: probeUsername, UADEPassword: probePassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO users(discord_user_id,created_at,updated_at) VALUES(?,1,1)`, probeUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO credentials(discord_user_id,ciphertext,iv,auth_tag,updated_at) VALUES(?,?,?,?,1)`, probeUser, enc.Ciphertext, enc.IV, enc.AuthTag); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// portal serves the real captured form; requireAuth makes it behave like a
+// site that still needs the password.
+func portal(t *testing.T, requireAuth bool) *httptest.Server {
+	t.Helper()
+	form, err := os.ReadFile("../../internal/uade/testdata/webforms/initial-form.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if requireAuth && (!ok || user != probeUsername || pass != probePassword) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="uade.edu.ar"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write(form)
+	}))
+}
+
+func runProbe(t *testing.T, dbPath string, relink func(context.Context, *http.Client, string, string, string) (sso.Result, error), args ...string) string {
+	t.Helper()
+	env := map[string]string{"UADE_DB_PATH": dbPath, "CREDENTIALS_MASTER_KEY": probeKey, "UADE_SUPER_ADMIN_ID": probeUser}
+	deps := defaultProbeDeps(func(k string) string { return env[k] })
+	deps.relink = relink
+	deps.timeout = 10 * time.Second
+	var out strings.Builder
+	runProbeAuth(args, deps, &out)
+	return out.String()
+}
+
+func relinkTo(server *httptest.Server) func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+	return func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoVerano: server.URL + "/InscripcionClaseBuscar.aspx?param=" + probeParam}}, nil
+	}
+}
+
+func assertNoSecrets(t *testing.T, out string) {
+	t.Helper()
+	for _, secret := range []string{probeParam, probeUsername, probePassword, "param="} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("probe output leaks %q:\n%s", secret, out)
+		}
+	}
+}
+
+func TestProbeReportsThatThePortalNeedsThePassword(t *testing.T) {
+	server := portal(t, true)
+	defer server.Close()
+
+	out := runProbe(t, probeDB(t), relinkTo(server))
+
+	if !strings.Contains(out, "NECESITA LA CONTRASEÑA") {
+		t.Fatalf("verdict missing:\n%s", out)
+	}
+	if !strings.Contains(out, "listados abiertos: Verano") {
+		t.Fatalf("open listings not reported:\n%s", out)
+	}
+	assertNoSecrets(t, out)
+}
+
+func TestProbeReportsThatTheLinkIsEnough(t *testing.T) {
+	server := portal(t, false)
+	defer server.Close()
+
+	out := runProbe(t, probeDB(t), relinkTo(server))
+
+	if !strings.Contains(out, "FUNCIONA SIN CONTRASEÑA") {
+		t.Fatalf("verdict missing:\n%s", out)
+	}
+	assertNoSecrets(t, out)
+}
+
+// A failure must not leak either: net/http errors embed the full request URL.
+func TestProbeFailuresNeverLeakTheLink(t *testing.T) {
+	dead := func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoVerano: "https://127.0.0.1:1/x?param=" + probeParam}}, nil
+	}
+
+	out := runProbe(t, probeDB(t), dead)
+
+	if !strings.Contains(out, "error de red") {
+		t.Fatalf("network failure not reported:\n%s", out)
+	}
+	assertNoSecrets(t, out)
+}
+
+func TestProbeReportsMFAWithoutDetail(t *testing.T) {
+	mfa := func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{Manual: true}, sso.ErrMFARequired
+	}
+
+	out := runProbe(t, probeDB(t), mfa)
+
+	if !strings.Contains(out, "MFA") {
+		t.Fatalf("MFA not reported:\n%s", out)
+	}
+	assertNoSecrets(t, out)
+}
+
+// The probe only reads: the database it opens is the running bot's.
+func TestProbeOpensTheDatabaseReadOnly(t *testing.T) {
+	path := probeDB(t)
+	db, err := defaultProbeDeps(func(string) string { return "" }).openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`DELETE FROM credentials`); err == nil {
+		t.Fatal("probe database handle accepted a write")
+	}
+}
+
+func TestProbeTellsAMissingAccountFromAnUnreadableDatabase(t *testing.T) {
+	path := probeDB(t)
+	env := map[string]string{"UADE_DB_PATH": path, "CREDENTIALS_MASTER_KEY": probeKey}
+	deps := defaultProbeDeps(func(k string) string { return env[k] })
+	var out strings.Builder
+
+	runProbeAuth([]string{"111111111111111111"}, deps, &out)
+	if !strings.Contains(out.String(), "no tiene credenciales") {
+		t.Fatalf("missing account: %q", out.String())
+	}
+
+	env["UADE_DB_PATH"] = filepath.Join(t.TempDir(), "does-not-exist.db")
+	out.Reset()
+	runProbeAuth([]string{probeUser}, deps, &out)
+	if !strings.Contains(out.String(), "no pude leer la base") {
+		t.Fatalf("unreadable database: %q", out.String())
+	}
+}

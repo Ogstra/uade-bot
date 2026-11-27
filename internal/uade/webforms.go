@@ -398,7 +398,7 @@ func (c *Client) PostbackWithCredentials(ctx context.Context, path string, state
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", c.AllowedOrigin)
 	req.Header.Set("Referer", target)
-	if username != "" || password != "" {
+	if !c.SkipBasicAuth && (username != "" || password != "") {
 		req.SetBasicAuth(username, password)
 	}
 	resp, e := c.HTTP.Do(req)
