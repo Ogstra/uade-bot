@@ -159,12 +159,12 @@ func migrateSearchIdentity(db *sql.DB) error {
 			END
 		END
 		WHERE materia_code IS NULL`,
-		// Summer searches carry their period in filtros_json; reflect it in
-		// the column so the identity below can tell them apart.
-		`UPDATE jobs SET periodo = 'verano'
-		 WHERE periodo <> 'verano'
-		   AND json_valid(filtros_json)
-		   AND lower(trim(json_extract(filtros_json, '$.periodo'))) = 'verano'`,
+		// Summer and MRI searches carry their listing in filtros_json;
+		// reflect it in the column so the identity below can tell them apart.
+		`UPDATE jobs SET periodo = lower(trim(json_extract(filtros_json, '$.periodo')))
+		 WHERE json_valid(filtros_json)
+		   AND lower(trim(json_extract(filtros_json, '$.periodo'))) IN ('verano', 'mri')
+		   AND periodo <> lower(trim(json_extract(filtros_json, '$.periodo')))`,
 		// The previous identity ignored the period. It has to go before the
 		// dedupe below runs, and the dedupe itself has to compare periods:
 		// this whole migration runs on every start, so comparing without the

@@ -756,7 +756,7 @@ func (r *Runtime) relinkAndPersist(ctx context.Context, account string, credenti
 		}
 		return sso.Result{}, err
 	}
-	for _, periodo := range []sso.Periodo{sso.PeriodoCuatrimestre, sso.PeriodoVerano} {
+	for _, periodo := range sso.Periodos {
 		if startURL := result.For(periodo); startURL != "" {
 			credentials.SetStartURL(string(periodo), startURL)
 			r.clearPeriodClosed(account, periodo)

@@ -277,14 +277,23 @@ func credentialsModal() InteractionResponse {
 // manualLinkModal is the ephemeral (type 9, D-06) fallback modal used only
 // for an account marked needs_new_start_url after the automatic SSO relink
 // hit an MFA challenge (03.3-15). It never uses a DM.
+// manualLinkFields is one optional field per enrollment listing. The custom
+// ids of the first two predate MRI and stay unchanged.
+var manualLinkFields = []struct {
+	customID, label string
+	periodo         sso.Periodo
+}{
+	{"start_url", "Link de inscripción (cuatrimestre)", sso.PeriodoCuatrimestre},
+	{"start_url_verano", "Link de inscripción de verano (opcional)", sso.PeriodoVerano},
+	{"start_url_mri", "Link de MRI, cursos intensivos (opcional)", sso.PeriodoMRI},
+}
+
 func manualLinkModal() InteractionResponse {
-	fields := []any{
-		map[string]any{"type": 1, "components": []any{map[string]any{
-			"type": 4, "custom_id": "start_url", "label": "Link de inscripción (cuatrimestre)", "style": 1, "required": false,
-		}}},
-		map[string]any{"type": 1, "components": []any{map[string]any{
-			"type": 4, "custom_id": "start_url_verano", "label": "Link de inscripción de verano (opcional)", "style": 1, "required": false,
-		}}},
+	fields := make([]any, 0, len(manualLinkFields))
+	for _, field := range manualLinkFields {
+		fields = append(fields, map[string]any{"type": 1, "components": []any{map[string]any{
+			"type": 4, "custom_id": field.customID, "label": field.label, "style": 1, "required": false,
+		}}})
 	}
 	return InteractionResponse{Type: 9, Data: map[string]any{
 		"custom_id": "sso_manual_link", "title": "Link de inscripción UADE", "components": fields,
@@ -509,20 +518,27 @@ func (d CommandDispatcher) readCredentials(ctx context.Context, userID string) (
 // the user just performed. OnJobsChanged reconciles the scheduler instead.
 func (d CommandDispatcher) submitManualStartURL(ctx context.Context, userID string, raw json.RawMessage) (InteractionResponse, error) {
 	values := modalValues(raw)
-	link := strings.TrimSpace(values["start_url"])
-	linkVerano := strings.TrimSpace(values["start_url_verano"])
-	if (link == "" && linkVerano == "") || (link != "" && !sso.ValidStartURL(link)) || (linkVerano != "" && !sso.ValidStartURL(linkVerano)) {
+	// Every field is optional, but at least one link is required and every
+	// link given must be valid: a half-applied submission would leave the
+	// user believing all of them were saved.
+	links := map[sso.Periodo]string{}
+	for _, field := range manualLinkFields {
+		if link := strings.TrimSpace(values[field.customID]); link != "" {
+			if !sso.ValidStartURL(link) {
+				return card(cardWarning, "Ese link no parece válido. Tiene que ser el link completo de inscripcionespia.uade.edu.ar con param=."), nil
+			}
+			links[field.periodo] = link
+		}
+	}
+	if len(links) == 0 {
 		return card(cardWarning, "Ese link no parece válido. Tiene que ser el link completo de inscripcionespia.uade.edu.ar con param=."), nil
 	}
 	creds, err := d.readCredentials(ctx, userID)
 	if err != nil {
 		return InteractionResponse{}, err
 	}
-	if link != "" {
-		creds.UADEStartURL = link
-	}
-	if linkVerano != "" {
-		creds.UADEStartURLVerano = linkVerano
+	for periodo, link := range links {
+		creds.SetStartURL(string(periodo), link)
 	}
 	encrypted, err := credentialcrypto.Encrypt(d.MasterKey, userID, creds)
 	if err != nil {

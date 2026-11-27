@@ -136,3 +136,32 @@ func TestClosedPeriodSkipExpiresAfterTheRetryWindow(t *testing.T) {
 		t.Fatal("closing one period skipped the other")
 	}
 }
+
+// One relink stores every listing it found, MRI included, so an MRI search
+// started afterwards does not need a relink of its own.
+func TestRelinkStoresTheMRILinkToo(t *testing.T) {
+	db := newTestRuntimeDB(t)
+	const account = "user-mri"
+	seedRuntimeAccount(t, db, account, "u", "p", validStartURL)
+	runtime, err := NewRuntime(context.Background(), db, testMasterKey, "", "https://inscripciones.uade.edu.ar/", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	const mriStartURL = "https://inscripcionespia.uade.edu.ar/InscripcionClaseBuscar.aspx?param=mri"
+	runtime.relink = func(context.Context, *http.Client, string, string, string) (sso.Result, error) {
+		return sso.Result{StartURLs: map[sso.Periodo]string{sso.PeriodoMRI: mriStartURL, sso.PeriodoVerano: veranoStartURL}}, nil
+	}
+
+	got, err := runtime.healStartURL(context.Background(), account, storedCredentials(t, db, account), sso.PeriodoMRI)
+	if err != nil || got != mriStartURL {
+		t.Fatalf("healStartURL(mri) = %q, %v", got, err)
+	}
+	stored := storedCredentials(t, db, account)
+	if stored.UADEStartURLMRI != mriStartURL || stored.UADEStartURLVerano != veranoStartURL {
+		t.Fatalf("stored mri=%q verano=%q", stored.UADEStartURLMRI, stored.UADEStartURLVerano)
+	}
+	if stored.UADEStartURL != validStartURL {
+		t.Fatalf("regular link = %q, want it untouched", stored.UADEStartURL)
+	}
+}

@@ -48,3 +48,17 @@ func TestCiphertextFromBeforeTheSummerLinkStillDecrypts(t *testing.T) {
 		t.Fatalf("decrypted = %+v", got)
 	}
 }
+
+// Each listing keeps its own start URL; setting one never touches another.
+func TestStartURLsAreKeptPerListing(t *testing.T) {
+	var c Credentials
+	c.SetStartURL("cuatrimestre", "https://x?param=c")
+	c.SetStartURL("verano", "https://x?param=v")
+	c.SetStartURL("mri", "https://x?param=m")
+
+	for periodo, want := range map[string]string{"cuatrimestre": "https://x?param=c", "verano": "https://x?param=v", "mri": "https://x?param=m", "": "https://x?param=c"} {
+		if got := c.StartURLFor(periodo); got != want {
+			t.Fatalf("StartURLFor(%q) = %q, want %q", periodo, got, want)
+		}
+	}
+}

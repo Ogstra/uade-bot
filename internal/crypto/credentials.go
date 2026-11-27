@@ -23,27 +23,41 @@ type Credentials struct {
 	// ("Asignaturas Verano ..."). Empty until a relink or the user provides
 	// one; old ciphertexts without the field decode with it empty.
 	UADEStartURLVerano string `json:"uadeStartUrlVerano,omitempty"`
+	// UADEStartURLMRI is the start URL of the intensive-courses listing
+	// ("Cursos Regulares Intensivos (MRI) ..."). Same rules as the summer one.
+	UADEStartURLMRI string `json:"uadeStartUrlMri,omitempty"`
 }
 
-// periodoVerano mirrors sso.PeriodoVerano without importing sso.
-const periodoVerano = "verano"
+// periodoVerano and periodoMRI mirror sso.PeriodoVerano and sso.PeriodoMRI
+// without importing sso.
+const (
+	periodoVerano = "verano"
+	periodoMRI    = "mri"
+)
 
-// StartURLFor returns the stored start URL for periodo ("verano" or anything
-// else for the regular term).
+// StartURLFor returns the stored start URL for the listing named periodo
+// ("verano", "mri", or anything else for the regular term).
 func (c Credentials) StartURLFor(periodo string) string {
-	if periodo == periodoVerano {
+	switch periodo {
+	case periodoVerano:
 		return c.UADEStartURLVerano
+	case periodoMRI:
+		return c.UADEStartURLMRI
+	default:
+		return c.UADEStartURL
 	}
-	return c.UADEStartURL
 }
 
 // SetStartURL stores startURL as the link for periodo.
 func (c *Credentials) SetStartURL(periodo, startURL string) {
-	if periodo == periodoVerano {
+	switch periodo {
+	case periodoVerano:
 		c.UADEStartURLVerano = startURL
-		return
+	case periodoMRI:
+		c.UADEStartURLMRI = startURL
+	default:
+		c.UADEStartURL = startURL
 	}
-	c.UADEStartURL = startURL
 }
 
 type Ciphertext struct {

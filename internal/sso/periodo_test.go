@@ -73,3 +73,45 @@ func TestParsePeriodo(t *testing.T) {
 		}
 	}
 }
+
+// The MRI listing is searchable on its own, and its link never stands in for
+// the regular term's -- the original MRI production bug, now prevented by
+// classification instead of exclusion.
+func TestMRIPanelIsItsOwnListing(t *testing.T) {
+	html := `<html><body>` +
+		asignaturasPanelHTML("Cursos Regulares Intensivos (MRI) 2do Cuatrimestre 2026", mriLink) +
+		asignaturasPanelHTML("Asignaturas 2do Cuatrimestre 2026", cuatriLink) +
+		`</body></html>`
+
+	got, err := extractStartURLs(html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[PeriodoMRI] != mriLink {
+		t.Fatalf("MRI listing = %q, want %q", got[PeriodoMRI], mriLink)
+	}
+	if got[PeriodoCuatrimestre] != cuatriLink {
+		t.Fatalf("regular term = %q, want %q (never the MRI link)", got[PeriodoCuatrimestre], cuatriLink)
+	}
+}
+
+// Panels that are not enrollment listings stay out, whatever their links.
+func TestChangesAndDropsPanelIsNotAListing(t *testing.T) {
+	html := `<html><body>` +
+		asignaturasPanelHTML("Cambios/Bajas 2do Cuatrimestre 2026", "https://inscripcionespia.uade.edu.ar/x?param=bajas") +
+		`</body></html>`
+	if got, err := extractStartURLs(html); err == nil {
+		t.Fatalf("Cambios/Bajas panel produced %v", got)
+	}
+}
+
+func TestParsePeriodoKnowsMRI(t *testing.T) {
+	for raw, want := range map[string]Periodo{"mri": PeriodoMRI, " MRI ": PeriodoMRI, "verano": PeriodoVerano, "": PeriodoCuatrimestre} {
+		if got := ParsePeriodo(raw); got != want {
+			t.Fatalf("ParsePeriodo(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	if PeriodoMRI.Label() != "MRI" {
+		t.Fatalf("label = %q", PeriodoMRI.Label())
+	}
+}

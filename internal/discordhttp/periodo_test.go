@@ -225,3 +225,83 @@ func TestManualLinksRejectEmptyOrPartlyInvalidSubmissions(t *testing.T) {
 		})
 	}
 }
+
+func TestBuscarOffersTheThreeListings(t *testing.T) {
+	var periodo commandOption
+	for _, c := range GlobalCommands() {
+		if c.Name != "buscar" {
+			continue
+		}
+		for _, o := range c.Options {
+			if o["name"] == "periodo" {
+				periodo = o
+			}
+		}
+	}
+	choices, _ := periodo["choices"].([]map[string]string)
+	values := []string{}
+	for _, c := range choices {
+		values = append(values, c["value"])
+	}
+	if strings.Join(values, ",") != "cuatrimestre,verano,mri" {
+		t.Fatalf("periodo choices = %v, want cuatrimestre, verano, mri", values)
+	}
+}
+
+func TestBuscarMRIStoresTheListingAndResolvesInItsCatalog(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "mri-owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	var gotPeriodo string
+	d.ResolveMateria = func(_ context.Context, _, _, periodo string) (string, error) {
+		gotPeriodo = periodo
+		return "FISICA I", nil
+	}
+
+	out := dispatchJSON(t, d, buscarIn("mri-owner", "3.1.060", "mri"))
+
+	if gotPeriodo != "mri" {
+		t.Fatalf("catalog lookup periodo = %q, want mri", gotPeriodo)
+	}
+	if !strings.Contains(responseContent(out), "**Periodo:** MRI") {
+		t.Fatalf("summary = %q", responseContent(out))
+	}
+	var stored string
+	if err := d.DB.QueryRow(`SELECT periodo FROM jobs WHERE discord_user_id=?`, "mri-owner").Scan(&stored); err != nil || stored != "mri" {
+		t.Fatalf("stored periodo = %q, %v", stored, err)
+	}
+}
+
+func TestJobChoiceLabelNamesNonRegularListings(t *testing.T) {
+	for periodo, want := range map[string]string{"mri": "(MRI)", "verano": "(Verano)"} {
+		label := formatJobChoiceLabel("x", jobFilters{MateriaCodigo: "3.1.060", Turno: "Noche", Dias: []string{"LU"}, Periodo: periodo}, "")
+		if !strings.Contains(label, want) {
+			t.Fatalf("%s label = %q, want it to contain %q", periodo, label, want)
+		}
+	}
+}
+
+func manualMRISubmit(user, link string) map[string]any {
+	field := func(id, value string) any {
+		return map[string]any{"components": []any{map[string]any{"custom_id": id, "value": value}}}
+	}
+	return map[string]any{"type": 5, "member": map[string]any{"user": map[string]any{"id": user}}, "data": map[string]any{
+		"custom_id":  "sso_manual_link",
+		"components": []any{field("start_url", ""), field("start_url_verano", ""), field("start_url_mri", link)},
+	}}
+}
+
+func TestManualMRILinkIsStoredAsTheMRILink(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "m3", "user", "pass", oldCuatriLink)
+	const mriLink = "https://inscripcionespia.uade.edu.ar/x?param=new-mri"
+
+	out := dispatchJSON(t, d, manualMRISubmit("m3", mriLink))
+
+	if strings.Contains(responseContent(out), "no parece válido") {
+		t.Fatalf("MRI-only submission rejected: %q", responseContent(out))
+	}
+	creds, _ := d.readCredentials(context.Background(), "m3")
+	if creds.UADEStartURLMRI != mriLink || creds.UADEStartURL != oldCuatriLink {
+		t.Fatalf("mri=%q cuatri=%q", creds.UADEStartURLMRI, creds.UADEStartURL)
+	}
+}

@@ -39,10 +39,41 @@ const noPanelHTML = `<html><body><div class="panel panel-primary">
   <div class="lbl-inscripciones">Cambios/Bajas 1er Cuatrimestre 2027</div>
 </div></body></html>`
 
+// MRI is a listing of its own: with its panel open, enrollment is not closed
+// even though the regular-term panel is empty. Regular-term searches wait on
+// periodo_cerrado; MRI searches keep running.
+func TestOpenMRIListingIsNotEnrollmentClosed(t *testing.T) {
+	if EnrollmentClosed(newInvalidStartURLError("https://sso.uade.edu.ar/", closedPortalHTML)) {
+		t.Fatal("EnrollmentClosed = true while the MRI listing is open")
+	}
+	urls, err := extractStartURLs(closedPortalHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if urls[PeriodoMRI] == "" || urls[PeriodoCuatrimestre] != "" {
+		t.Fatalf("urls = %v, want only the MRI listing", urls)
+	}
+}
+
+// allListingsClosedHTML: every enrollment panel is rendered, none carries a
+// link. That is a real closed period.
+const allListingsClosedHTML = `<html><body>
+<div class="panel panel-primary">
+  <div class="lbl-inscripciones">Cursos Regulares Intensivos (MRI) 1er Cuatrimestre 2027</div>
+</div>
+<div class="panel panel-primary">
+  <div class="lbl-inscripciones">Asignaturas 1er Cuatrimestre 2027</div>
+  <p>Las inscripciones se encuentran cerradas.</p>
+</div>
+<div class="panel panel-primary">
+  <div class="lbl-inscripciones">Asignaturas Verano 2027</div>
+</div>
+</body></html>`
+
 func TestEnrollmentClosedDetectsPanelWithoutLink(t *testing.T) {
-	err := newInvalidStartURLError("https://sso.uade.edu.ar/", closedPortalHTML)
+	err := newInvalidStartURLError("https://sso.uade.edu.ar/", allListingsClosedHTML)
 	if !EnrollmentClosed(err) {
-		t.Fatalf("EnrollmentClosed = false, want true for a portal whose Asignaturas panel has no enrollment link")
+		t.Fatalf("EnrollmentClosed = false, want true when no enrollment panel has a link")
 	}
 	// The contract for every existing caller must not change.
 	if !errors.Is(err, ErrInvalidStartURL) {

@@ -78,8 +78,8 @@ func formatJobChoiceLabel(label string, filters jobFilters, materiaNombre string
 		}
 	}
 	turnoDias := strings.TrimSpace(filters.Turno + " " + strings.Join(filters.Dias, "/"))
-	if sso.ParsePeriodo(filters.Periodo) == sso.PeriodoVerano {
-		turnoDias = strings.TrimSpace(turnoDias + " (Verano)")
+	if periodo := sso.ParsePeriodo(filters.Periodo); periodo != sso.PeriodoCuatrimestre {
+		turnoDias = strings.TrimSpace(turnoDias + " (" + periodo.Label() + ")")
 	}
 
 	var detail string

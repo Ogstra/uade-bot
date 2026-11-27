@@ -32,63 +32,85 @@ const (
 	inscripcionAsignaturaLinkSelector = `a.inscribite[data-tipolink="InscripcionAsignatura"]`
 )
 
-// asignaturasLabelPattern matches "Asignaturas 2do Cuatrimestre 2026" but
-// NOT "Cursos Regulares Intensivos (MRI) 1er Cuatrimestre 2026" nor
-// "Cambios/Bajas 2do Cuatrimestre 2026" -- same pattern the Node predecessor
-// used (getByText(/^Asignaturas/i)).
+// asignaturasLabelPattern matches "Asignaturas 2do Cuatrimestre 2026" and
+// "Asignaturas Verano 2027" -- same pattern the Node predecessor used
+// (getByText(/^Asignaturas/i)).
 var asignaturasLabelPattern = regexp.MustCompile(`(?i)^Asignaturas`)
 
+// mriLabelPattern matches the intensive-courses listing, e.g. "Cursos
+// Regulares Intensivos (MRI) 2do Cuatrimestre 2026".
+var mriLabelPattern = regexp.MustCompile(`(?i)^Cursos\s+Regulares\s+Intensivos|\(MRI\)`)
+
 // Periodo names which enrollment listing a search targets. UADE shows one
-// "Asignaturas ..." panel per open period -- "Asignaturas 1er Cuatrimestre
-// 2027" for the regular term and "Asignaturas Verano 2027" for the summer
-// courses -- and each panel carries its own start URL. The Período control
-// inside the enrollment form is disabled, so the only way to search a given
-// period is to start from that period's link.
+// panel per open listing -- "Asignaturas 2do Cuatrimestre 2026" for the
+// regular term, "Asignaturas Verano 2027" for the summer courses and "Cursos
+// Regulares Intensivos (MRI) 2do Cuatrimestre 2026" for the intensive ones --
+// and each panel carries its own start URL. The Período control inside the
+// enrollment form is disabled, so the only way to search a given listing is
+// to start from that listing's link.
 type Periodo string
 
 const (
 	PeriodoCuatrimestre Periodo = "cuatrimestre"
 	PeriodoVerano       Periodo = "verano"
+	PeriodoMRI          Periodo = "mri"
 )
 
+// Periodos lists every listing, in the order they are persisted.
+var Periodos = []Periodo{PeriodoCuatrimestre, PeriodoVerano, PeriodoMRI}
+
 // ParsePeriodo maps a stored or user-supplied value to a Periodo. Anything
-// that is not "verano" (including the empty value of searches created before
-// periods existed) is the regular term.
+// unrecognized (including the empty value of searches created before
+// listings existed) is the regular term.
 func ParsePeriodo(raw string) Periodo {
-	if strings.EqualFold(strings.TrimSpace(raw), string(PeriodoVerano)) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(PeriodoVerano):
 		return PeriodoVerano
+	case string(PeriodoMRI):
+		return PeriodoMRI
+	default:
+		return PeriodoCuatrimestre
 	}
-	return PeriodoCuatrimestre
 }
 
-// Label is the user-facing name of the period.
+// Label is the user-facing name of the listing.
 func (p Periodo) Label() string {
-	if p == PeriodoVerano {
+	switch p {
+	case PeriodoVerano:
 		return "Verano"
+	case PeriodoMRI:
+		return "MRI"
+	default:
+		return "Cuatrimestre"
 	}
-	return "Cuatrimestre"
 }
 
 var veranoLabelPattern = regexp.MustCompile(`(?i)\bverano\b`)
 
-// panelPeriodo classifies an Asignaturas panel heading by period.
+// panelPeriodo classifies an enrollment panel heading. MRI is checked first:
+// its heading also names a term ("... 2do Cuatrimestre 2026"), and reading it
+// as the regular term is exactly the production bug this scoping exists to
+// prevent -- the MRI link standing in for the regular term's.
 func panelPeriodo(label string) Periodo {
-	if veranoLabelPattern.MatchString(label) {
+	switch {
+	case mriLabelPattern.MatchString(label):
+		return PeriodoMRI
+	case veranoLabelPattern.MatchString(label):
 		return PeriodoVerano
+	default:
+		return PeriodoCuatrimestre
 	}
-	return PeriodoCuatrimestre
 }
 
-// asignaturasPanels returns every .panel.panel-primary block whose own
-// .lbl-inscripciones descendant text (trimmed) matches
-// asignaturasLabelPattern, in DOM order -- deliberately excludes any panel
-// whose heading starts with something else (MRI, Cambios/Bajas, etc.) even
-// though some of those panels' links share the same data-tipolink value.
-// Never nil; Length() == 0 when no panel matches. A panel with no
-// .lbl-inscripciones descendant at all never matches.
-func asignaturasPanels(doc *goquery.Document) *goquery.Selection {
+// inscripcionPanels returns every .panel.panel-primary block that is an
+// enrollment listing (Asignaturas of any term, or MRI), in DOM order. Other
+// panels whose links share the same data-tipolink value -- Cambios/Bajas and
+// the like -- are excluded. Never nil; Length() == 0 when no panel matches.
+// A panel with no .lbl-inscripciones descendant at all never matches.
+func inscripcionPanels(doc *goquery.Document) *goquery.Selection {
 	return doc.Find(asignaturasPanelSelector).FilterFunction(func(_ int, panel *goquery.Selection) bool {
-		return asignaturasLabelPattern.MatchString(panelLabel(panel))
+		label := panelLabel(panel)
+		return asignaturasLabelPattern.MatchString(label) || mriLabelPattern.MatchString(label)
 	})
 }
 

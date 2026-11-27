@@ -155,7 +155,10 @@ func TestExtractStartURLDiagnosticsAsignaturasPanel(t *testing.T) {
 		}
 	})
 
-	t.Run("NoAsignaturasPanel", func(t *testing.T) {
+	// MRI is an enrollment listing of its own, so an MRI-only page reports
+	// a listing panel with its link -- not "no panel", which is reserved for
+	// pages that carry no enrollment listing at all.
+	t.Run("MRIListingCounts", func(t *testing.T) {
 		html := `<html><body>
 <div class="panel panel-primary">
   <div class="panel-body">
@@ -165,8 +168,23 @@ func TestExtractStartURLDiagnosticsAsignaturasPanel(t *testing.T) {
 </div>
 </body></html>`
 		diag := extractStartURLDiagnostics(html)
+		if !diag.AsignaturasPanelFound || diag.AsignaturasPanelLinkCount != 1 {
+			t.Fatalf("found=%v count=%d, want the MRI listing counted", diag.AsignaturasPanelFound, diag.AsignaturasPanelLinkCount)
+		}
+	})
+
+	t.Run("NoEnrollmentListingPanel", func(t *testing.T) {
+		html := `<html><body>
+<div class="panel panel-primary">
+  <div class="panel-body">
+    <span class="lbl-inscripciones">Cambios/Bajas 1er Cuatrimestre 2026</span>
+    <a class="inscribite" data-tipolink="InscripcionAsignatura" data-linkid="https://inscripcionespia.uade.edu.ar/x?param=ccc">Link</a>
+  </div>
+</div>
+</body></html>`
+		diag := extractStartURLDiagnostics(html)
 		if diag.AsignaturasPanelFound {
-			t.Fatal("AsignaturasPanelFound = true, want false")
+			t.Fatal("AsignaturasPanelFound = true for a page with no enrollment listing")
 		}
 		if diag.AsignaturasPanelLinkCount != 0 {
 			t.Fatalf("AsignaturasPanelLinkCount = %d, want 0", diag.AsignaturasPanelLinkCount)

@@ -1268,8 +1268,10 @@ func TestCredencialesShowsManualLinkModalWhenAccountNeedsNewStartURL(t *testing.
 		t.Fatalf("custom_id = %v, want sso_manual_link", data["custom_id"])
 	}
 	components := data["components"].([]any)
-	if len(components) != 2 {
-		t.Fatalf("modal tiene %d campos, want 2", len(components))
+	// Un campo por listado de inscripción, y nunca más de los 5 que Discord
+	// admite en un modal.
+	if len(components) != len(manualLinkFields) || len(components) > 5 {
+		t.Fatalf("modal tiene %d campos, want %d (máximo 5)", len(components), len(manualLinkFields))
 	}
 }
 

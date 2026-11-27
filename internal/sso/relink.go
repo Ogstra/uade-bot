@@ -515,7 +515,7 @@ func continueMicrosoftChain(ctx context.Context, fetcher boundedFetcher, pageURL
 // activation needed either: data-linkid sits in the served HTML regardless of
 // the display:none tab-pane state. It scopes to every .panel.panel-primary
 // block whose own heading (.lbl-inscripciones) starts with "Asignaturas" via
-// asignaturasPanels (panel.go), and only searches for the
+// inscripcionPanels (panel.go), and only searches for the
 // a.inscribite[data-tipolink="InscripcionAsignatura"] link inside those
 // panels -- data-tipolink alone is NOT unique (UADE's MRI listing carries the
 // exact same value and sits earlier in the DOM), so scoping by class and
@@ -533,7 +533,7 @@ func extractStartURLs(html string) (map[Periodo]string, error) {
 		return nil, ErrInvalidStartURL
 	}
 	found := make(map[Periodo]string)
-	asignaturasPanels(doc).Each(func(_ int, panel *goquery.Selection) {
+	inscripcionPanels(doc).Each(func(_ int, panel *goquery.Selection) {
 		periodo := panelPeriodo(panelLabel(panel))
 		if found[periodo] != "" {
 			return

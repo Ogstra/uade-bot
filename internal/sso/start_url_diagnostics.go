@@ -49,6 +49,10 @@ import (
 // StartURLDiagnostics carries exactly the non-sensitive diagnostic fields
 // described above. No other field may be added to this struct -- in
 // particular never data-linkid or the .lbl-inscripciones heading text.
+//
+// AsignaturasPanelFound/AsignaturasPanelLinkCount keep their historical names
+// (they appear in logs) but count every enrollment listing panel -- the
+// Asignaturas panels of each term and the MRI one -- not only "Asignaturas".
 type StartURLDiagnostics struct {
 	InscribeteLinkCount       int
 	DataTipolinkValues        []string
@@ -99,7 +103,7 @@ func extractStartURLDiagnostics(html string) StartURLDiagnostics {
 	// inside it" -- see this file's header comment.
 	// Counted across every period's Asignaturas panel: enrollment is only
 	// closed when none of them carries a link.
-	panels := asignaturasPanels(doc)
+	panels := inscripcionPanels(doc)
 	diag.AsignaturasPanelFound = panels.Length() > 0
 	if diag.AsignaturasPanelFound {
 		diag.AsignaturasPanelLinkCount = panels.Find(inscripcionAsignaturaLinkSelector).Length()

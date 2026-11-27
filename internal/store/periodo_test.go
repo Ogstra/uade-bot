@@ -82,7 +82,8 @@ func TestMigrationBackfillsThePeriodFromStoredFilters(t *testing.T) {
 		INSERT INTO users VALUES ('u1',1,1);
 		INSERT INTO jobs VALUES
 		 (1,'u1','{"materiaCodigo":"3.1.050"}','3.1.050',NULL,NULL,'old','active',1),
-		 (2,'u1','{"materiaCodigo":"3.4.071","periodo":"Verano"}','3.4.071',NULL,NULL,'summer','active',2);`)
+		 (2,'u1','{"materiaCodigo":"3.4.071","periodo":"Verano"}','3.4.071',NULL,NULL,'summer','active',2),
+		 (3,'u1','{"materiaCodigo":"3.4.072","periodo":"mri"}','3.4.072',NULL,NULL,'intensive','active',3);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +106,9 @@ func TestMigrationBackfillsThePeriodFromStoredFilters(t *testing.T) {
 	}
 	if got := periodOf(2); got != "verano" {
 		t.Fatalf("summer search period = %q, want verano", got)
+	}
+	if got := periodOf(3); got != "mri" {
+		t.Fatalf("MRI search period = %q, want mri", got)
 	}
 	// The old three-column index is gone, or the pair could never coexist.
 	if _, err = db.Exec(`INSERT INTO jobs(discord_user_id,filtros_json,materia_code,periodo,status,created_at) VALUES('u1','{}','3.1.050','verano','active',3)`); err != nil {
