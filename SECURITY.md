@@ -19,8 +19,6 @@ Interesa especialmente cualquier cosa que permita:
 - saltear la autenticación del dashboard, o su rate limiting
 - ejecutar comandos de admin sin estar en la tabla de admins ni ser el super-admin
 - que un usuario de Discord acceda a las búsquedas o credenciales de otro
-- leer o usar el refresh token de Microsoft de un usuario sin `ENTRA_TOKEN_SECRET`, o que la sesión de un usuario quede usable por otro
-- que un access token, refresh token o `device_code` llegue a un log, a una respuesta de Discord o al dashboard
 
 ## Fuera de alcance
 

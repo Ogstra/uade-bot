@@ -7,12 +7,11 @@ el resto).
 ## Configuración persistente
 
 - Variables: `.env` fuera de la release, o `/etc/uade-bot/uade-bot.env`.
-- Datos: el directorio de `UADE_DB_PATH` (por defecto `./data`). Ahí viven la base
-  SQLite y, si está activo el inicio de sesión con Microsoft, `data/entra/` con un
-  archivo cifrado por usuario.
-- Conservar sin cambios `CREDENTIALS_MASTER_KEY` y `ENTRA_TOKEN_SECRET` durante deploy
-  y rollback. Sin la primera no se descifran las credenciales de UADE; sin la segunda
-  no se descifran las sesiones de Microsoft y cada usuario tiene que volver a entrar.
+- Datos: el directorio de `UADE_DB_PATH` (por defecto `./data`), donde vive la base
+  SQLite.
+- Conservar sin cambios `CREDENTIALS_MASTER_KEY` durante deploy y rollback: sin ella no
+  se descifran las credenciales de UADE guardadas y cada usuario tiene que volver a
+  cargarlas.
 
 ### `unable to open database file: out of memory (14)`
 

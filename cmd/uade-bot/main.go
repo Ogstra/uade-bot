@@ -148,14 +148,6 @@ func main() {
 		dispatcher = wireGatewayIdentity(dispatcher, gatewayProjection)
 		notifier := discordrest.New(token)
 		dispatcher.SendChannel = func(channel, content string) error { return notifier.Send(channel, content) }
-		if microsoft := entraFromEnv(path, func(user string, card discordrest.Card, text string) {
-			if err := notifier.SendDMCard(user, card, text, ""); err != nil {
-				log.Printf("entra: could not deliver sign-in notification")
-			}
-		}); microsoft != nil {
-			dispatcher.Microsoft = microsoft
-			go microsoft.Run(context.Background())
-		}
 		client, clientErr := discordgateway.New(token, dispatcher, gatewayProjection)
 		if clientErr != nil {
 			log.Fatal(clientErr)
