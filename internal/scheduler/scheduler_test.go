@@ -659,3 +659,97 @@ func TestThrottledNotifierRemainsUsableAfterFailure(t *testing.T) {
 		t.Fatalf("sleeps=%v sends=%d", clock.sleeps, next.count())
 	}
 }
+
+func TestDispatchVacancyNotifiesOnCuposDropPerCommissionAndZeroVacancies(t *testing.T) {
+	store := newMemoryStore()
+	notifier := &recordingNotifier{}
+	current := Outcome{
+		Code: "found",
+		Vacancies: []Vacancy{
+			{Turno: "Noche", Sede: "Lima", Horario: "18:30", Dias: []string{"LU"}, FechaCursada: "01/01/2027 - 30/01/2027", Cupos: 10},
+			{Turno: "Mañana", Sede: "Lima", Horario: "08:00", Dias: []string{"MA"}, FechaCursada: "01/01/2027 - 30/01/2027", Cupos: 4},
+		},
+	}
+	s := New(1, WithStore(store), WithNotifier(notifier))
+	s.Add(Job{Account: "a", ID: "1", MateriaCodigo: "3.1.050", Periodo: "verano", Run: func(context.Context) (Outcome, error) {
+		return current, nil
+	}})
+
+	// 1. Initial discovery.
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 1 {
+		t.Fatalf("count=%d, want 1", notifier.count())
+	}
+	if ev := notifier.last(); ev.Kind != "vacancy" || ev.Updated || ev.Outcome.Vacancies[0].PriorCupos != 0 {
+		t.Fatalf("initial event=%+v", ev)
+	}
+
+	// 2. Identical poll is deduplicated.
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 1 {
+		t.Fatalf("duplicate sent: count=%d", notifier.count())
+	}
+
+	// 3. Second commission drops from 4 -> 2 while max stays 10.
+	current.Vacancies[1].Cupos = 2
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 2 {
+		t.Fatalf("cupos drop did not notify: count=%d", notifier.count())
+	}
+	ev := notifier.last()
+	if ev.Kind != "vacancy" || !ev.Updated {
+		t.Fatalf("drop event=%+v, want updated vacancy", ev)
+	}
+	if ev.Outcome.Vacancies[0].PriorCupos != 0 || ev.Outcome.Vacancies[1].PriorCupos != 4 {
+		t.Fatalf("prior cupos = %d/%d, want 0/4", ev.Outcome.Vacancies[0].PriorCupos, ev.Outcome.Vacancies[1].PriorCupos)
+	}
+
+	// 4. Vacancies drop to 0 -> vacancy_gone, and failure keeps state for retry.
+	current = Outcome{Code: "no_vacancies", MateriaCodigo: "3.1.050", MateriaNombre: "Física II"}
+	notifier.fail = true
+	if err := s.RunOnce(context.Background()); err == nil {
+		t.Fatal("expected vacancy_gone delivery error")
+	}
+	if store.notifications["1"].VacancyKey == "" {
+		t.Fatal("failed vacancy_gone must not clear notification state")
+	}
+	notifier.fail = false
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ev = notifier.last()
+	if ev.Kind != "vacancy_gone" {
+		t.Fatalf("zero event kind=%q, want vacancy_gone", ev.Kind)
+	}
+	if store.notifications["1"].VacancyKey != "" {
+		t.Fatalf("notification state not cleared after vacancy_gone: %+v", store.notifications["1"])
+	}
+
+	// 5. Subsequent no_vacancies stays silent.
+	countAfterGone := notifier.count()
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != countAfterGone {
+		t.Fatalf("repeated no_vacancies notified: %d -> %d", countAfterGone, notifier.count())
+	}
+
+	// 6. Vacancies reappear -> fresh initial notification (Updated=false).
+	current = Outcome{
+		Code:      "found",
+		Vacancies: []Vacancy{{Turno: "Noche", Sede: "Lima", Horario: "18:30", Dias: []string{"LU"}, Cupos: 1}},
+	}
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ev = notifier.last()
+	if ev.Kind != "vacancy" || ev.Updated || ev.Outcome.Vacancies[0].PriorCupos != 0 {
+		t.Fatalf("reappear event=%+v, want fresh vacancy", ev)
+	}
+}

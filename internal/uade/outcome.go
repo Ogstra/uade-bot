@@ -12,8 +12,8 @@ const (
 )
 
 type Vacancy struct {
-	Codigo, Materia, Turno, Sede, Horario, Dias string
-	Cupos                                       int
+	Codigo, Materia, Turno, Sede, Horario, Dias, FechaCursada string
+	Cupos                                                     int
 }
 type Outcome struct {
 	Code          OutcomeCode

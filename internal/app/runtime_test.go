@@ -1050,3 +1050,81 @@ func actionRowButtons(row discord.ActionRowComponent) []discord.ButtonComponent 
 	}
 	return out
 }
+
+func TestNotificationTextShowsFechaCursadaOnlyForVeranoAndMRI(t *testing.T) {
+	for _, tc := range []struct {
+		periodo  string
+		wantDate bool
+	}{
+		{periodo: "", wantDate: false},
+		{periodo: "cuatrimestre", wantDate: false},
+		{periodo: "verano", wantDate: true},
+		{periodo: "mri", wantDate: true},
+	} {
+		t.Run("periodo="+tc.periodo, func(t *testing.T) {
+			ev := vacancyNotificationEvent("")
+			ev.Job.Periodo = tc.periodo
+			ev.Outcome.Vacancies[0].FechaCursada = "01/01/2027 - 30/01/2027"
+			text := notificationText(ev)
+			hasDate := strings.Contains(text, "**Cursada:** 01/01/2027 - 30/01/2027")
+			if hasDate != tc.wantDate {
+				t.Fatalf("periodo=%q hasDate=%v want %v\ntext=%q", tc.periodo, hasDate, tc.wantDate, text)
+			}
+		})
+	}
+}
+
+func TestNotificationUpdateAndVacancyGoneCardsAndRouting(t *testing.T) {
+	updateEv := vacancyNotificationEvent("channel")
+	updateEv.Updated = true
+	updateEv.DeliveryKey = strings.Repeat("c", 64)
+	updateEv.Outcome.Vacancies[0].Cupos = 2
+	updateEv.Outcome.Vacancies[0].PriorCupos = 5
+
+	if got := eventCard(updateEv); got != discordrest.CardVacancyUpdate {
+		t.Fatalf("update card = %+v, want %+v", got, discordrest.CardVacancyUpdate)
+	}
+	updateText := notificationText(updateEv)
+	if !strings.Contains(updateText, "Cambiaron las vacantes") || !strings.Contains(updateText, "**2 cupos** (antes 5)") {
+		t.Fatalf("unexpected update text: %q", updateText)
+	}
+
+	goneEv := scheduler.Event{
+		Kind:        "vacancy_gone",
+		DeliveryKey: strings.Repeat("d", 64),
+		Job: scheduler.Job{
+			ID:            "42",
+			Account:       "user",
+			Channel:       "channel",
+			MateriaCodigo: "3.1.050",
+			Label:         "Fisica II",
+		},
+		Outcome: scheduler.Outcome{
+			Code:          "no_vacancies",
+			MateriaCodigo: "3.1.050",
+			MateriaNombre: "Física II",
+		},
+	}
+	fake := &fakeDiscordSender{}
+	progress := &fakeNotificationProgress{}
+	n := outboundNotifier{discord: fake, progress: progress}
+	if err := n.Notify(context.Background(), goneEv); err != nil {
+		t.Fatalf("vacancy_gone notify: %v", err)
+	}
+	if len(fake.dmCalls) != 1 || len(fake.channelCalls) != 1 {
+		t.Fatalf("calls dm/channel = %d/%d, want 1/1", len(fake.dmCalls), len(fake.channelCalls))
+	}
+	for _, send := range []discordSend{fake.dmCalls[0], fake.channelCalls[0]} {
+		if send.card != discordrest.CardVacancyGone {
+			t.Fatalf("card = %+v, want %+v", send.card, discordrest.CardVacancyGone)
+		}
+		for _, want := range []string{"Se agotaron las vacantes", "Fisica II - 3.1.050 - Física II", "0 cupos"} {
+			if !strings.Contains(send.content, want) {
+				t.Fatalf("vacancy_gone content missing %q: %q", want, send.content)
+			}
+		}
+		if len(send.components) != 1 {
+			t.Fatalf("vacancy_gone components = %d, want 1", len(send.components))
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +37,10 @@ func (realClock) Sleep(ctx context.Context, delay time.Duration) error {
 }
 
 type Vacancy struct {
-	Materia, Turno, Sede, Horario string
-	Dias                          []string
-	Cupos                         int
+	Materia, Turno, Sede, Horario, FechaCursada string
+	Dias                                        []string
+	Cupos                                       int
+	PriorCupos                                  int
 }
 
 type Outcome struct {
@@ -54,6 +56,7 @@ type Job struct {
 	Channel       string
 	MateriaCodigo string
 	Label         string
+	Periodo       string
 	Run           func(context.Context) (Outcome, error)
 }
 
@@ -96,6 +99,7 @@ type Event struct {
 	Outcome     Outcome
 	Reason      string
 	DeliveryKey string
+	Updated     bool
 }
 
 type Notifier interface {
@@ -545,18 +549,41 @@ func (s *Scheduler) dispatchPause(ctx context.Context, job Job, previous, next A
 	return nil
 }
 
+func vacancyIdentity(vacancy Vacancy) string {
+	days := append([]string(nil), vacancy.Dias...)
+	return strings.Join([]string{vacancy.Turno, vacancy.Sede, vacancy.Horario, strings.Join(days, ","), vacancy.FechaCursada}, "|")
+}
+
 func vacancyFingerprint(vacancies []Vacancy) (string, int) {
 	keys := make([]string, 0, len(vacancies))
 	max := 0
 	for _, vacancy := range vacancies {
-		days := append([]string(nil), vacancy.Dias...)
-		keys = append(keys, strings.Join([]string{vacancy.Turno, vacancy.Sede, vacancy.Horario, strings.Join(days, ",")}, "|"))
+		keys = append(keys, vacancyIdentity(vacancy)+"|"+strconv.Itoa(vacancy.Cupos))
 		if vacancy.Cupos > max {
 			max = vacancy.Cupos
 		}
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "\n"), max
+}
+
+func parsePriorCupos(vacancyKey string) map[string]int {
+	if vacancyKey == "" {
+		return nil
+	}
+	prior := make(map[string]int)
+	for _, line := range strings.Split(vacancyKey, "\n") {
+		parts := strings.Split(line, "|")
+		if len(parts) != 6 {
+			continue
+		}
+		cupos, err := strconv.Atoi(parts[5])
+		if err != nil || cupos <= 0 {
+			continue
+		}
+		prior[strings.Join(parts[:5], "|")] = cupos
+	}
+	return prior
 }
 
 func notificationDeliveryKey(job Job, outcome Outcome) string {
@@ -567,17 +594,21 @@ func notificationDeliveryKey(job Job, outcome Outcome) string {
 	writeDeliveryString(&payload, job.Channel)
 	writeDeliveryString(&payload, job.MateriaCodigo)
 	writeDeliveryString(&payload, job.Label)
+	writeDeliveryString(&payload, job.Periodo)
+	writeDeliveryString(&payload, outcome.Code)
 	writeDeliveryUint64(&payload, uint64(len(outcome.Vacancies)))
 	for _, vacancy := range outcome.Vacancies {
 		writeDeliveryString(&payload, vacancy.Materia)
 		writeDeliveryString(&payload, vacancy.Turno)
 		writeDeliveryString(&payload, vacancy.Sede)
 		writeDeliveryString(&payload, vacancy.Horario)
+		writeDeliveryString(&payload, vacancy.FechaCursada)
 		writeDeliveryUint64(&payload, uint64(len(vacancy.Dias)))
 		for _, day := range vacancy.Dias {
 			writeDeliveryString(&payload, day)
 		}
 		writeDeliveryUint64(&payload, uint64(int64(vacancy.Cupos)))
+		writeDeliveryUint64(&payload, uint64(int64(vacancy.PriorCupos)))
 	}
 	sum := sha256.Sum256(payload.Bytes())
 	return hex.EncodeToString(sum[:])
@@ -619,23 +650,45 @@ func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcom
 		return err
 	}
 	if outcome.Code == "no_vacancies" {
-		if prior.VacancyKey != "" {
+		if prior.VacancyKey == "" {
+			return nil
+		}
+		if s.notifier == nil {
 			return s.saveNotificationState(ctx, job.ID, NotificationState{})
 		}
-		return nil
+		deliveryKey := notificationDeliveryKey(job, outcome)
+		if err = s.notifier.Notify(ctx, Event{Kind: "vacancy_gone", Job: job, Outcome: outcome, DeliveryKey: deliveryKey}); err != nil {
+			return err
+		}
+		if s.store != nil {
+			return s.store.CommitNotificationDelivery(ctx, job.ID, deliveryKey, NotificationState{})
+		}
+		return s.saveNotificationState(ctx, job.ID, NotificationState{})
 	}
 	if outcome.Code != "found" || len(outcome.Vacancies) == 0 {
 		return nil
 	}
 	key, max := vacancyFingerprint(outcome.Vacancies)
-	if prior.VacancyKey == key && max <= prior.MaxCupos {
+	if prior.VacancyKey == key {
 		return nil
 	}
 	if s.notifier == nil {
 		return nil
 	}
-	deliveryKey := notificationDeliveryKey(job, outcome)
-	if err = s.notifier.Notify(ctx, Event{Kind: "vacancy", Job: job, Outcome: outcome, DeliveryKey: deliveryKey}); err != nil {
+	eventOutcome := outcome
+	updated := prior.VacancyKey != ""
+	if priorCupos := parsePriorCupos(prior.VacancyKey); len(priorCupos) > 0 {
+		vacancies := make([]Vacancy, len(outcome.Vacancies))
+		copy(vacancies, outcome.Vacancies)
+		for i := range vacancies {
+			if prev, ok := priorCupos[vacancyIdentity(vacancies[i])]; ok && prev != vacancies[i].Cupos {
+				vacancies[i].PriorCupos = prev
+			}
+		}
+		eventOutcome.Vacancies = vacancies
+	}
+	deliveryKey := notificationDeliveryKey(job, eventOutcome)
+	if err = s.notifier.Notify(ctx, Event{Kind: "vacancy", Job: job, Outcome: eventOutcome, DeliveryKey: deliveryKey, Updated: updated}); err != nil {
 		return err
 	}
 	state := NotificationState{VacancyKey: key, MaxCupos: max}

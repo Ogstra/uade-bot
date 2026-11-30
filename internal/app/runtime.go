@@ -84,7 +84,12 @@ type discordSender interface {
 func eventCard(event scheduler.Event) discordrest.Card {
 	switch event.Kind {
 	case "vacancy":
+		if event.Updated {
+			return discordrest.CardVacancyUpdate
+		}
 		return discordrest.CardVacancy
+	case "vacancy_gone":
+		return discordrest.CardVacancyGone
 	case "account_resumed":
 		return discordrest.CardResumed
 	case "account_pause":
@@ -137,7 +142,7 @@ type notificationMessage struct {
 }
 
 func (n outboundNotifier) Notify(ctx context.Context, event scheduler.Event) error {
-	if event.Kind == "vacancy" {
+	if event.Kind == "vacancy" || event.Kind == "vacancy_gone" {
 		if n.progress != nil && event.DeliveryKey == "" {
 			return errors.New("notification delivery key is required")
 		}
@@ -326,7 +331,16 @@ func notificationText(event scheduler.Event) string {
 		}
 	}
 	identity := notificationIdentity(event.Job, event.Outcome)
-	lines := []string{fmt.Sprintf("Se encontro una vacante para **%s**.", identity)}
+	if event.Kind == "vacancy_gone" {
+		return fmt.Sprintf("Se agotaron las vacantes para **%s** (0 cupos). Sigo buscando y te aviso si vuelven a aparecer.", identity)
+	}
+	header := fmt.Sprintf("Se encontro una vacante para **%s**.", identity)
+	if event.Updated {
+		header = fmt.Sprintf("Cambiaron las vacantes para **%s**.", identity)
+	}
+	periodo := sso.ParsePeriodo(event.Job.Periodo)
+	showFechaCursada := periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI
+	lines := []string{header}
 	for _, vacancy := range event.Outcome.Vacancies {
 		lines = append(lines, "")
 		days := make([]string, 0, len(vacancy.Dias))
@@ -339,8 +353,15 @@ func notificationText(event scheduler.Event) string {
 			fmt.Sprintf("**Sede:** %s", escapeDiscordText(vacancy.Sede)),
 			fmt.Sprintf("**Horario:** %s", escapeDiscordText(vacancy.Horario)),
 			fmt.Sprintf("**Dias:** %s", strings.Join(days, ", ")),
-			fmt.Sprintf("**%d cupos**", vacancy.Cupos),
 		)
+		if showFechaCursada && strings.TrimSpace(vacancy.FechaCursada) != "" {
+			lines = append(lines, fmt.Sprintf("**Cursada:** %s", escapeDiscordText(vacancy.FechaCursada)))
+		}
+		cuposLine := fmt.Sprintf("**%d cupos**", vacancy.Cupos)
+		if vacancy.PriorCupos > 0 && vacancy.PriorCupos != vacancy.Cupos {
+			cuposLine = fmt.Sprintf("**%d cupos** (antes %d)", vacancy.Cupos, vacancy.PriorCupos)
+		}
+		lines = append(lines, cuposLine)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -348,10 +369,17 @@ func notificationText(event scheduler.Event) string {
 func notificationIdentity(job scheduler.Job, outcome scheduler.Outcome) string {
 	code := escapeDiscordText(job.MateriaCodigo)
 	materia := code
+	foundName := false
 	for _, vacancy := range outcome.Vacancies {
 		if name := strings.TrimSpace(vacancy.Materia); name != "" {
 			materia += " - " + escapeDiscordText(name)
+			foundName = true
 			break
+		}
+	}
+	if !foundName {
+		if name := strings.TrimSpace(outcome.MateriaNombre); name != "" {
+			materia += " - " + escapeDiscordText(name)
 		}
 	}
 	label := strings.TrimSpace(job.Label)
@@ -613,7 +641,7 @@ func (r *Runtime) job(record scheduler.PersistedJob) (scheduler.Job, error) {
 	if label == "" {
 		label = selected.MateriaCodigo
 	}
-	return scheduler.Job{Account: record.Account, ID: record.ID, Channel: record.Channel, MateriaCodigo: selected.MateriaCodigo, Label: label, Run: func(ctx context.Context) (scheduler.Outcome, error) {
+	return scheduler.Job{Account: record.Account, ID: record.ID, Channel: record.Channel, MateriaCodigo: selected.MateriaCodigo, Label: label, Periodo: string(sso.ParsePeriodo(selected.Periodo)), Run: func(ctx context.Context) (scheduler.Outcome, error) {
 		return r.poll(ctx, record.ID, record.Account)
 	}}, nil
 }
@@ -706,7 +734,7 @@ func (r *Runtime) poll(ctx context.Context, jobID, account string) (scheduler.Ou
 		MateriaNombre: outcome.MateriaNombre,
 	}
 	for _, vacancy := range outcome.Vacancies {
-		converted.Vacancies = append(converted.Vacancies, scheduler.Vacancy{Materia: vacancy.Materia, Turno: vacancy.Turno, Sede: vacancy.Sede, Horario: vacancy.Horario, Dias: strings.Split(vacancy.Dias, ","), Cupos: vacancy.Cupos})
+		converted.Vacancies = append(converted.Vacancies, scheduler.Vacancy{Materia: vacancy.Materia, Turno: vacancy.Turno, Sede: vacancy.Sede, Horario: vacancy.Horario, FechaCursada: vacancy.FechaCursada, Dias: strings.Split(vacancy.Dias, ","), Cupos: vacancy.Cupos})
 	}
 	return converted, nil
 }

@@ -49,9 +49,31 @@ func ParseResults(html string) ParseResult {
 				dias = append(dias, day)
 			}
 		}
-		result.Rows = append(result.Rows, Vacancy{Turno: strings.TrimSpace(row.Find("td.tdTurno").First().Text()), Sede: strings.TrimSpace(row.Find("td.tdSede").First().Text()), Horario: strings.TrimSpace(row.Find("td.tdHorario").First().Text()), Dias: strings.Join(dias, ","), Cupos: cupos})
+		result.Rows = append(result.Rows, Vacancy{
+			Turno:        strings.TrimSpace(row.Find("td.tdTurno").First().Text()),
+			Sede:         strings.TrimSpace(row.Find("td.tdSede").First().Text()),
+			Horario:      strings.TrimSpace(row.Find("td.tdHorario").First().Text()),
+			Dias:         strings.Join(dias, ","),
+			FechaCursada: formatFechaCursada(row.Find("td.tdFechaCurs").First().Text()),
+			Cupos:        cupos,
+		})
 	})
 	return result
+}
+
+// formatFechaCursada normalizes UADE's tdFechaCurs cell text (typically two
+// whitespace-separated dates like "01/01/2027 30/01/2027") into a readable
+// interval ("01/01/2027 - 30/01/2027").
+func formatFechaCursada(raw string) string {
+	parts := strings.Fields(raw)
+	switch len(parts) {
+	case 0:
+		return ""
+	case 2:
+		return parts[0] + " - " + parts[1]
+	default:
+		return strings.Join(parts, " ")
+	}
 }
 
 func FilterVacancies(rows []Vacancy, excludedSedes, requestedDays []string) []Vacancy {
