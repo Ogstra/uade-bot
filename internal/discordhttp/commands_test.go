@@ -934,6 +934,30 @@ func TestEstadoShowsDetailedJobStatusAndSuppressesMentions(t *testing.T) {
 	}
 }
 
+func TestEstadoShowsCursadaIntervalsForVeranoAndMRIOnly(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	if _, err := d.DB.Exec(`INSERT INTO materias(codigo,nombre,updated_at) VALUES('3.1.050','Algoritmos',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DB.Exec(`INSERT INTO jobs(discord_user_id,filtros_json,materia_code,channel_id,guild_id,label,status,last_polled_at,last_outcome,last_notified_state,created_at,periodo)
+		VALUES
+		('owner','{"materiaCodigo":"3.1.050","turno":"Noche","ofrecimiento":"curricular","dias":[],"periodo":"verano"}','3.1.050','ch','g','Verano','active',1785434645000,'found','NOCHE|MONSERRAT|18:30 22:00|LU,MI|01/01/2027 - 30/01/2027|3' || char(10) || 'NOCHE|RECOLETA|18:30 22:00|MA,JU|01/01/2027 - 30/01/2027|2' || char(10) || 'NOCHE|MONSERRAT|18:30 22:00|LU,MI|01/02/2027 - 26/02/2027|1',1,'verano'),
+		('owner','{"materiaCodigo":"3.1.050","turno":"Mañana","ofrecimiento":"curricular","dias":[],"periodo":"cuatrimestre"}','3.1.050','ch','g','Cuatri','active',1785434645000,'found','MAÑANA|MONSERRAT|08:00 11:30|LU|03/08/2026 - 05/12/2026|4',2,'cuatrimestre')`); err != nil {
+		t.Fatal(err)
+	}
+
+	out := dispatchJSON(t, d, command("owner", "estado", "0", nil))
+	content := responseContent(out)
+	want := "**Cursada:** 01/01/2027 - 30/01/2027 · 01/02/2027 - 26/02/2027"
+	if !strings.Contains(content, want) {
+		t.Fatalf("/estado missing deduplicated verano intervals %q:\n%s", want, content)
+	}
+	if strings.Contains(content, "03/08/2026 - 05/12/2026") {
+		t.Fatalf("/estado must not show cursada for cuatrimestre:\n%s", content)
+	}
+}
+
 func TestAdminEstadoUsesCompactLinesAndIgnoresAccountPauseReason(t *testing.T) {
 	d := testDispatcher(t)
 	seedAdmin(t, d, "admin")

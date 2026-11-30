@@ -260,3 +260,27 @@ func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento
 	}
 	return block
 }
+
+// cursadaIntervalsFromState extracts unique non-empty FechaCursada values from
+// scheduler's 6-field last_notified_state lines
+// (turno|sede|horario|dias|fechaCursada|cupos).
+func cursadaIntervalsFromState(state string) []string {
+	if state == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, line := range strings.Split(state, "\n") {
+		parts := strings.Split(line, "|")
+		if len(parts) != 6 {
+			continue
+		}
+		interval := strings.TrimSpace(parts[4])
+		if interval == "" || seen[interval] {
+			continue
+		}
+		seen[interval] = true
+		out = append(out, interval)
+	}
+	return out
+}

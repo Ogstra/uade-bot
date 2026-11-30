@@ -821,10 +821,11 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 		channelID, guildID sql.NullString
 		lastPolled         sql.NullInt64
 		lastOutcome        string
+		lastNotifiedState  string
 		accountPauseReason sql.NullString
 	}
 
-	query := `SELECT j.id,j.discord_user_id,COALESCE(j.label,''),j.status,j.filtros_json,j.channel_id,j.guild_id,j.last_polled_at,COALESCE(j.last_outcome,''),u.pause_reason FROM jobs j LEFT JOIN users u ON u.discord_user_id=j.discord_user_id`
+	query := `SELECT j.id,j.discord_user_id,COALESCE(j.label,''),j.status,j.filtros_json,j.channel_id,j.guild_id,j.last_polled_at,COALESCE(j.last_outcome,''),COALESCE(j.last_notified_state,''),u.pause_reason FROM jobs j LEFT JOIN users u ON u.discord_user_id=j.discord_user_id`
 	args := []any{}
 	if !admin {
 		query += ` WHERE j.discord_user_id=?`
@@ -841,7 +842,7 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 	jobs := make([]jobRow, 0, 25)
 	for rows.Next() {
 		var job jobRow
-		if err = rows.Scan(&job.id, &job.owner, &job.label, &job.status, &job.rawFilters, &job.channelID, &job.guildID, &job.lastPolled, &job.lastOutcome, &job.accountPauseReason); err != nil {
+		if err = rows.Scan(&job.id, &job.owner, &job.label, &job.status, &job.rawFilters, &job.channelID, &job.guildID, &job.lastPolled, &job.lastOutcome, &job.lastNotifiedState, &job.accountPauseReason); err != nil {
 			rows.Close()
 			return InteractionResponse{}, err
 		}
@@ -880,6 +881,11 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 				block += fmt.Sprintf("**Sedes excluidas:** %s\n", strings.Join(filters.SedesExcluidas, ", "))
 			}
 			block += fmt.Sprintf("**Server/Canal:** %s\n**Estado:** %s\n**Ultimo sondeo:** %s\n**Ultimo resultado:** %s", formatJobLocation(job.guildID, job.channelID), formatJobStatusText(job.status, job.accountPauseReason), formatLastPoll(job.lastPolled), lastOutcome)
+			if periodo := sso.ParsePeriodo(filters.Periodo); (periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI) && job.lastOutcome == "found" {
+				if intervals := cursadaIntervalsFromState(job.lastNotifiedState); len(intervals) > 0 {
+					block += fmt.Sprintf("\n**Cursada:** %s", strings.Join(intervals, " · "))
+				}
+			}
 			lines = append(lines, block)
 		}
 	}
