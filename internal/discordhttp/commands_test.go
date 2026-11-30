@@ -915,15 +915,25 @@ func TestEstadoShowsDetailedJobStatusAndSuppressesMentions(t *testing.T) {
 	out := dispatchJSON(t, d, command("owner", "estado", "0", nil))
 	content := responseContent(out)
 	for _, want := range []string{
-		"**Materia:**", "3.1.050 - Algoritmos", "**Turno:** Noche", "**Dias:** LU, MI",
-		"**Sedes excluidas:** Lima, Monserrat", "**Server/Canal:** <#any-channel>",
-		"**Estado:** pausada (rate_limited)", "**Ultimo sondeo:**", "**Ultimo resultado:** vacante encontrada (7 cupos)",
+		"Algoritmos nocturna · 3.1.050 — Algoritmos",
+		"Pausada (esperando reintento)",
+		"Noche · LU, MI · <#any-channel> · Sin: Lima, Monserrat",
+		"Sondeo <t:1785434645:R>",
+		"Cuenta en pausa: esperando reintento",
 	} {
 		if !strings.Contains(content, want) {
-			t.Fatalf("/estado no contiene %q: %s", want, content)
+			t.Fatalf("/estado no contiene %q:\n%s", want, content)
 		}
 	}
 	data := out.Data.(map[string]any)
+	embeds, _ := data["embeds"].([]any)
+	if len(embeds) != 1 {
+		t.Fatalf("embeds = %d, want 1", len(embeds))
+	}
+	embed, _ := embeds[0].(map[string]any)
+	if embed["title"] != "Tus búsquedas" || embed["color"] != cardWarning.Color {
+		t.Fatalf("embed title/color = %v/%v, want Tus búsquedas/%d", embed["title"], embed["color"], cardWarning.Color)
+	}
 	mentions, ok := data["allowed_mentions"].(map[string]any)
 	if !ok {
 		t.Fatalf("allowed_mentions ausente: %#v", data)
@@ -942,19 +952,30 @@ func TestEstadoShowsCursadaIntervalsForVeranoAndMRIOnly(t *testing.T) {
 	}
 	if _, err := d.DB.Exec(`INSERT INTO jobs(discord_user_id,filtros_json,materia_code,channel_id,guild_id,label,status,last_polled_at,last_outcome,last_notified_state,created_at,periodo)
 		VALUES
-		('owner','{"materiaCodigo":"3.1.050","turno":"Noche","ofrecimiento":"curricular","dias":[],"periodo":"verano"}','3.1.050','ch','g','Verano','active',1785434645000,'found','NOCHE|MONSERRAT|18:30 22:00|LU,MI|01/01/2027 - 30/01/2027|3' || char(10) || 'NOCHE|RECOLETA|18:30 22:00|MA,JU|01/01/2027 - 30/01/2027|2' || char(10) || 'NOCHE|MONSERRAT|18:30 22:00|LU,MI|01/02/2027 - 26/02/2027|1',1,'verano'),
+		('owner','{"materiaCodigo":"3.1.050","turno":"Noche","ofrecimiento":"curricular","dias":[],"periodo":"verano"}','3.1.050','ch','g','Verano','active',1785434645000,'found','NOCHE|MONSERRAT|18:30 22:00|LU,MI|01/01/2027 - 30/01/2027|3' || char(10) || 'NOCHE|RECOLETA|18:30 22:00|MA,JU|01/02/2027 - 26/02/2027|1',1,'verano'),
 		('owner','{"materiaCodigo":"3.1.050","turno":"Mañana","ofrecimiento":"curricular","dias":[],"periodo":"cuatrimestre"}','3.1.050','ch','g','Cuatri','active',1785434645000,'found','MAÑANA|MONSERRAT|08:00 11:30|LU|03/08/2026 - 05/12/2026|4',2,'cuatrimestre')`); err != nil {
 		t.Fatal(err)
 	}
 
 	out := dispatchJSON(t, d, command("owner", "estado", "0", nil))
 	content := responseContent(out)
-	want := "**Cursada:** 01/01/2027 - 30/01/2027 · 01/02/2027 - 26/02/2027"
-	if !strings.Contains(content, want) {
-		t.Fatalf("/estado missing deduplicated verano intervals %q:\n%s", want, content)
+	for _, want := range []string{
+		"🟢 Verano · 3.1.050 — Algoritmos · Verano",
+		"• MONSERRAT · LU, MI · 18:30 22:00 · `01/01/2027 - 30/01/2027` · **3 cupos**",
+		"• RECOLETA · MA, JU · 18:30 22:00 · `01/02/2027 - 26/02/2027` · **1 cupo**",
+		"• MONSERRAT · LU · 08:00 11:30 · **4 cupos**",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("/estado missing %q:\n%s", want, content)
+		}
 	}
 	if strings.Contains(content, "03/08/2026 - 05/12/2026") {
 		t.Fatalf("/estado must not show cursada for cuatrimestre:\n%s", content)
+	}
+	data := out.Data.(map[string]any)
+	embed := data["embeds"].([]any)[0].(map[string]any)
+	if embed["color"] != cardSuccess.Color {
+		t.Fatalf("color = %v, want green (%d)", embed["color"], cardSuccess.Color)
 	}
 }
 
@@ -1407,8 +1428,19 @@ func responseContent(response InteractionResponse) string {
 		return ""
 	}
 	embed, _ := embeds[0].(map[string]any)
-	description, _ := embed["description"].(string)
-	return description
+	var parts []string
+	if description, _ := embed["description"].(string); description != "" {
+		parts = append(parts, description)
+	}
+	if fields, ok := embed["fields"].([]any); ok {
+		for _, raw := range fields {
+			field, _ := raw.(map[string]any)
+			name, _ := field["name"].(string)
+			value, _ := field["value"].(string)
+			parts = append(parts, name+"\n"+value)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // TestDispatchInteractionMatchesDispatchForEquivalentPayload proves the

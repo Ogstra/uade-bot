@@ -856,53 +856,190 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 		return InteractionResponse{}, err
 	}
 
-	lines := []string{}
-	for _, job := range jobs {
-		filters := parseJobFilters(job.rawFilters)
-		materia := filters.MateriaCodigo
-		if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
-			materia += " - " + name
-		}
-		lastOutcome := lastOutcomeLine(ctx, d.DB, job.id, job.lastOutcome)
-		label := job.label
-		if label == "" {
-			label = "sin etiqueta"
-		}
-		if admin {
+	if admin {
+		lines := []string{}
+		for _, job := range jobs {
+			filters := parseJobFilters(job.rawFilters)
+			materia := filters.MateriaCodigo
+			if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
+				materia += " - " + name
+			}
+			lastOutcome := lastOutcomeLine(ctx, d.DB, job.id, job.lastOutcome)
+			label := job.label
+			if label == "" {
+				label = "sin etiqueta"
+			}
 			identity := materia
 			if label != filters.MateriaCodigo {
 				identity = label + " - " + materia
 			}
 			status := formatJobStatusText(job.status, sql.NullString{})
 			lines = append(lines, fmt.Sprintf("**#%d** %s · %s · %s %s · %s · %s · %s", job.id, d.adminIdentity(job.guildID.String, job.owner), identity, filters.Turno, diasLabel(filters.Dias, "/"), status, formatJobLocation(job.guildID, job.channelID), lastOutcome))
-		} else {
-			block := fmt.Sprintf("**%s**\n**Materia:** %s\n**Turno:** %s\n**Dias:** %s\n", label, materia, filters.Turno, diasLabel(filters.Dias, ", "))
-			if len(filters.SedesExcluidas) > 0 {
-				block += fmt.Sprintf("**Sedes excluidas:** %s\n", strings.Join(filters.SedesExcluidas, ", "))
-			}
-			block += fmt.Sprintf("**Server/Canal:** %s\n**Estado:** %s\n**Ultimo sondeo:** %s\n**Ultimo resultado:** %s", formatJobLocation(job.guildID, job.channelID), formatJobStatusText(job.status, job.accountPauseReason), formatLastPoll(job.lastPolled), lastOutcome)
-			if periodo := sso.ParsePeriodo(filters.Periodo); (periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI) && job.lastOutcome == "found" {
-				if intervals := cursadaIntervalsFromState(job.lastNotifiedState); len(intervals) > 0 {
-					block += fmt.Sprintf("\n**Cursada:** %s", strings.Join(intervals, " · "))
-				}
-			}
-			lines = append(lines, block)
 		}
+		pending, err := d.pendingSearchLine(ctx, true, userID, filter)
+		if err != nil {
+			return InteractionResponse{}, err
+		}
+		if pending != "" {
+			lines = append(lines, pending)
+		}
+		if len(lines) == 0 {
+			return message("No hay búsquedas para mostrar."), nil
+		}
+		return message(truncateAdminList(lines)), nil
 	}
-	pending, err := d.pendingSearchLine(ctx, admin, userID, filter)
+
+	pending, err := d.pendingSearchLine(ctx, false, userID, filter)
 	if err != nil {
 		return InteractionResponse{}, err
 	}
-	if pending != "" {
-		lines = append(lines, pending)
-	}
-	if len(lines) == 0 {
+	if len(jobs) == 0 && pending == "" {
 		return message("No hay búsquedas para mostrar."), nil
 	}
-	if admin {
-		return message(truncateAdminList(lines)), nil
+
+	const maxVacancyBullets = 5
+	fields := make([]embedField, 0, len(jobs))
+	activeCount, pausedCount, foundCount := 0, 0, 0
+	accountPauseReason := ""
+
+	for _, job := range jobs {
+		filters := parseJobFilters(job.rawFilters)
+		periodo := sso.ParsePeriodo(filters.Periodo)
+		showCursada := periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI
+		materia := filters.MateriaCodigo
+		if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
+			materia += " — " + name
+		}
+		if accountPauseReason == "" && job.accountPauseReason.Valid && job.accountPauseReason.String != "" {
+			accountPauseReason = job.accountPauseReason.String
+		}
+
+		isPaused := job.status == "paused_by_user" || (job.accountPauseReason.Valid && job.accountPauseReason.String != "")
+		if isPaused {
+			pausedCount++
+		} else {
+			activeCount++
+			if job.lastOutcome == "found" {
+				foundCount++
+			}
+		}
+
+		icon := "⚪"
+		switch {
+		case isPaused:
+			icon = "⏸️"
+		case job.lastOutcome == "found":
+			icon = "🟢"
+		case job.lastOutcome == "periodo_cerrado" || job.lastOutcome == "inscripciones_cerradas":
+			icon = "🕒"
+		case job.lastOutcome == "search_failed" || job.lastOutcome == "invalid_credentials":
+			icon = "⚠️"
+		}
+
+		title := materia
+		if job.label != "" && job.label != filters.MateriaCodigo {
+			title = job.label + " · " + materia
+		}
+		if periodo != sso.PeriodoCuatrimestre {
+			title += " · " + periodo.Label()
+		}
+		fieldName := icon + " " + title
+
+		lastOutcome := lastOutcomeLine(ctx, d.DB, job.id, job.lastOutcome)
+		valueLines := []string{}
+		switch {
+		case job.status == "paused_by_user" && job.accountPauseReason.Valid && job.accountPauseReason.String != "":
+			valueLines = append(valueLines, fmt.Sprintf("Pausada (%s)", formatPauseReason(job.accountPauseReason.String)))
+		case job.status == "paused_by_user":
+			valueLines = append(valueLines, "Pausada manualmente")
+		case job.accountPauseReason.Valid && job.accountPauseReason.String != "":
+			valueLines = append(valueLines, fmt.Sprintf("Pausada (%s)", formatPauseReason(job.accountPauseReason.String)))
+		case job.lastOutcome == "found":
+			valueLines = append(valueLines, "**"+capitalizeFirst(lastOutcome)+"**")
+		default:
+			valueLines = append(valueLines, capitalizeFirst(lastOutcome))
+		}
+
+		if job.lastOutcome == "found" {
+			vacancies := parseNotifiedVacancies(job.lastNotifiedState)
+			shown := len(vacancies)
+			if shown > maxVacancyBullets {
+				shown = maxVacancyBullets
+			}
+			for _, v := range vacancies[:shown] {
+				valueLines = append(valueLines, formatNotifiedVacancyBullet(v, showCursada))
+			}
+			if len(vacancies) > maxVacancyBullets {
+				valueLines = append(valueLines, fmt.Sprintf("• _…y %d comisiones más_", len(vacancies)-maxVacancyBullets))
+			}
+		}
+
+		diasText := "Todos los días"
+		if len(filters.Dias) > 0 {
+			diasText = strings.Join(filters.Dias, ", ")
+		}
+		meta := []string{filters.Turno, diasText, formatJobLocation(job.guildID, job.channelID)}
+		if len(filters.SedesExcluidas) > 0 {
+			meta = append(meta, "Sin: "+strings.Join(filters.SedesExcluidas, ", "))
+		}
+		meta = append(meta, formatLastPollRelative(job.lastPolled))
+		valueLines = append(valueLines, strings.Join(meta, " · "))
+
+		fields = append(fields, embedField{
+			Name:  fieldName,
+			Value: strings.Join(valueLines, "\n"),
+		})
 	}
-	return message(strings.Join(lines, "\n\n")), nil
+
+	summaryParts := []string{}
+	if activeCount > 0 {
+		if activeCount == 1 {
+			summaryParts = append(summaryParts, "1 activa")
+		} else {
+			summaryParts = append(summaryParts, fmt.Sprintf("%d activas", activeCount))
+		}
+	}
+	if pausedCount > 0 {
+		if pausedCount == 1 {
+			summaryParts = append(summaryParts, "1 pausada")
+		} else {
+			summaryParts = append(summaryParts, fmt.Sprintf("%d pausadas", pausedCount))
+		}
+	}
+	if foundCount > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("%d con vacantes", foundCount))
+	}
+
+	descParts := []string{}
+	if len(summaryParts) > 0 {
+		descParts = append(descParts, strings.Join(summaryParts, " · "))
+	}
+	if accountPauseReason != "" {
+		descParts = append(descParts, "⚠️ Cuenta en pausa: "+formatPauseReason(accountPauseReason)+".")
+	}
+	if pending != "" {
+		descParts = append(descParts, pending)
+	}
+
+	color := cardInfo.Color
+	switch {
+	case accountPauseReason == "needs_credentials" || accountPauseReason == "needs_new_start_url":
+		color = cardDanger.Color
+	case foundCount > 0:
+		color = cardSuccess.Color
+	case accountPauseReason != "" || (activeCount == 0 && pausedCount > 0):
+		color = cardWarning.Color
+	}
+
+	return cardWithFields("Tus búsquedas", color, strings.Join(descParts, "\n"), fields, ""), nil
+}
+
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	return strings.ToUpper(string(runes[:1])) + string(runes[1:])
 }
 
 func (d CommandDispatcher) pendingSearchLine(ctx context.Context, admin bool, userID, filter string) (string, error) {

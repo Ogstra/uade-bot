@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -261,26 +262,85 @@ func filterSummaryBlock(label, materiaCodigo, materiaNombre, turno, ofrecimiento
 	return block
 }
 
-// cursadaIntervalsFromState extracts unique non-empty FechaCursada values from
-// scheduler's 6-field last_notified_state lines
+// formatLastPollRelative renders last_polled_at as a Discord dynamic relative
+// timestamp (<t:UNIX:R>) so every user sees the time in their own timezone.
+func formatLastPollRelative(ms sql.NullInt64) string {
+	if !ms.Valid || ms.Int64 <= 0 {
+		return "Sin sondeos todavía"
+	}
+	return fmt.Sprintf("Sondeo <t:%d:R>", ms.Int64/1000)
+}
+
+func formatPauseReason(reason string) string {
+	switch reason {
+	case "needs_credentials":
+		return "credenciales inválidas (/credenciales)"
+	case "needs_new_start_url":
+		return "requiere renovar el link (/credenciales)"
+	case "inscripciones_cerradas":
+		return "inscripciones cerradas"
+	case "rate_limited":
+		return "esperando reintento"
+	default:
+		return reason
+	}
+}
+
+type notifiedVacancy struct {
+	Turno        string
+	Sede         string
+	Horario      string
+	Dias         string
+	FechaCursada string
+	Cupos        int
+}
+
+// parseNotifiedVacancies decodes scheduler's 6-field last_notified_state lines
 // (turno|sede|horario|dias|fechaCursada|cupos).
-func cursadaIntervalsFromState(state string) []string {
+func parseNotifiedVacancies(state string) []notifiedVacancy {
 	if state == "" {
 		return nil
 	}
-	seen := make(map[string]bool)
-	var out []string
+	var out []notifiedVacancy
 	for _, line := range strings.Split(state, "\n") {
 		parts := strings.Split(line, "|")
 		if len(parts) != 6 {
 			continue
 		}
-		interval := strings.TrimSpace(parts[4])
-		if interval == "" || seen[interval] {
+		cupos, err := strconv.Atoi(strings.TrimSpace(parts[5]))
+		if err != nil || cupos <= 0 {
 			continue
 		}
-		seen[interval] = true
-		out = append(out, interval)
+		out = append(out, notifiedVacancy{
+			Turno:        strings.TrimSpace(parts[0]),
+			Sede:         strings.TrimSpace(parts[1]),
+			Horario:      strings.TrimSpace(parts[2]),
+			Dias:         strings.ReplaceAll(strings.TrimSpace(parts[3]), ",", ", "),
+			FechaCursada: strings.TrimSpace(parts[4]),
+			Cupos:        cupos,
+		})
 	}
 	return out
+}
+
+func formatNotifiedVacancyBullet(v notifiedVacancy, showCursada bool) string {
+	parts := make([]string, 0, 5)
+	if v.Sede != "" {
+		parts = append(parts, v.Sede)
+	}
+	if v.Dias != "" {
+		parts = append(parts, v.Dias)
+	}
+	if v.Horario != "" {
+		parts = append(parts, v.Horario)
+	}
+	if showCursada && v.FechaCursada != "" {
+		parts = append(parts, "`"+v.FechaCursada+"`")
+	}
+	cuposLabel := fmt.Sprintf("**%d cupos**", v.Cupos)
+	if v.Cupos == 1 {
+		cuposLabel = "**1 cupo**"
+	}
+	parts = append(parts, cuposLabel)
+	return "• " + strings.Join(parts, " · ")
 }
