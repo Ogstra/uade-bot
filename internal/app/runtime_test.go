@@ -162,12 +162,18 @@ func assertVacancyNotification(t *testing.T, send discordSend) {
 		t.Fatalf("component type = %T, want discord.ActionRowComponent", send.components[0])
 	}
 	buttons := actionRowButtons(row)
-	if len(buttons) != 1 {
-		t.Fatalf("buttons = %d, want 1", len(buttons))
+	if len(buttons) != 3 {
+		t.Fatalf("buttons = %d, want 3", len(buttons))
 	}
-	button := buttons[0]
+	if buttons[0].CustomID != "pausar_job:42" || buttons[0].Style != discord.ButtonStyleSecondary {
+		t.Fatalf("pause button = %+v", buttons[0])
+	}
+	button := buttons[1]
 	if button.CustomID != "detener_job:42" || button.Label != "Detener busqueda" || button.Style != discord.ButtonStyleDanger {
 		t.Fatalf("button = %+v, want detener_job:42 / Detener busqueda / Danger", button)
+	}
+	if buttons[2].Style != discord.ButtonStyleLink {
+		t.Fatalf("link button = %+v", buttons[2])
 	}
 }
 
@@ -1085,7 +1091,7 @@ func TestNotificationUpdateAndVacancyGoneCardsAndRouting(t *testing.T) {
 		t.Fatalf("update card = %+v, want %+v", got, discordrest.CardVacancyUpdate)
 	}
 	updateText := notificationText(updateEv)
-	if !strings.Contains(updateText, "Cambiaron las vacantes") || !strings.Contains(updateText, "**2 cupos** (antes 5)") {
+	if !strings.Contains(updateText, "Cambiaron las vacantes") || !strings.Contains(updateText, "📉 **2 cupos** (antes 5)") {
 		t.Fatalf("unexpected update text: %q", updateText)
 	}
 

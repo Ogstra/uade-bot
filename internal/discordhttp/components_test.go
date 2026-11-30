@@ -158,3 +158,75 @@ func TestComponentEchoFailureDoesNotReplaceConfirmationOrLeakContent(t *testing.
 		}
 	}
 }
+
+func TestComponentPauseAndInteractiveEstadoControls(t *testing.T) {
+	d := testDispatcher(t)
+	id := seedComponentJob(t, d, "owner", "ch", "Algoritmos")
+	idStr := strconv.FormatInt(id, 10)
+
+	// 1. Pause button on alert card.
+	out := dispatchJSON(t, d, componentInteraction("owner", "ch", "pausar_job:"+idStr))
+	if !strings.Contains(responseContent(out), "pausada") {
+		t.Fatalf("pausar_job response = %q", responseContent(out))
+	}
+	var status string
+	if err := d.DB.QueryRow(`SELECT status FROM jobs WHERE id=?`, id).Scan(&status); err != nil || status != "paused_by_user" {
+		t.Fatalf("status = %q err=%v, want paused_by_user", status, err)
+	}
+
+	// 2. Select job in /estado -> updates in place (Type 7) and shows Reanudar button.
+	selIn := map[string]any{
+		"type": 3, "channel_id": "ch",
+		"member": map[string]any{"user": map[string]any{"id": "owner"}},
+		"data":   map[string]any{"custom_id": "estado_select", "values": []string{idStr}},
+	}
+	selOut := dispatchJSON(t, d, selIn)
+	if selOut.Type != 7 {
+		t.Fatalf("estado_select type = %d, want 7", selOut.Type)
+	}
+
+	// 3. Resume from /estado -> active again and updates in place.
+	resOut := dispatchJSON(t, d, componentInteraction("owner", "ch", "estado_reanudar:"+idStr))
+	if resOut.Type != 7 {
+		t.Fatalf("estado_reanudar type = %d, want 7", resOut.Type)
+	}
+	if err := d.DB.QueryRow(`SELECT status FROM jobs WHERE id=?`, id).Scan(&status); err != nil || status != "active" {
+		t.Fatalf("status after resume = %q err=%v, want active", status, err)
+	}
+
+	// 4. Stop from /estado -> deletes job and updates in place.
+	stopOut := dispatchJSON(t, d, componentInteraction("owner", "ch", "estado_detener:"+idStr))
+	if stopOut.Type != 7 {
+		t.Fatalf("estado_detener type = %d, want 7", stopOut.Type)
+	}
+	if count := componentJobCount(t, d, id); count != 0 {
+		t.Fatalf("job count after estado_detener = %d, want 0", count)
+	}
+}
+
+func TestBuscarAutocompleteMatchesMateriaByNameWithoutAccents(t *testing.T) {
+	d := testDispatcher(t)
+	if _, err := d.DB.Exec(`INSERT INTO materias(codigo,nombre,updated_at) VALUES('3.1.050','ELEMENTOS DE ÁLGEBRA Y GEOMETRÍA',1),('3.4.213','INGENIERÍA DE DATOS II',1)`); err != nil {
+		t.Fatal(err)
+	}
+	autoIn := map[string]any{
+		"type":   4,
+		"member": map[string]any{"user": map[string]any{"id": "owner"}},
+		"data": map[string]any{
+			"name":    "buscar",
+			"options": []map[string]any{{"name": "cod_materia", "value": "algebra", "focused": true}},
+		},
+	}
+	out := dispatchJSON(t, d, autoIn)
+	if out.Type != 8 {
+		t.Fatalf("type = %d, want 8", out.Type)
+	}
+	choices, _ := out.Data.(map[string]any)["choices"].([]any)
+	if len(choices) != 1 {
+		t.Fatalf("choices = %#v, want 1 match", choices)
+	}
+	choice := choices[0].(map[string]any)
+	if choice["value"] != "3.1.050" || !strings.Contains(choice["name"].(string), "ÁLGEBRA") {
+		t.Fatalf("choice = %#v", choice)
+	}
+}

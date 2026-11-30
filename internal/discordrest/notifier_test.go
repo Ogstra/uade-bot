@@ -63,18 +63,17 @@ func TestNotifierConstructs(t *testing.T) { _ = New("") }
 func TestVacancyActionRow(t *testing.T) {
 	row := VacancyActionRow("42")
 	buttons := actionRowButtons(row)
-	if len(buttons) != 1 {
-		t.Fatalf("buttons = %d, want 1", len(buttons))
+	if len(buttons) != 3 {
+		t.Fatalf("buttons = %d, want 3", len(buttons))
 	}
-	button := buttons[0]
-	if button.CustomID != "detener_job:42" {
-		t.Fatalf("custom id = %q, want detener_job:42", button.CustomID)
+	if buttons[0].CustomID != "pausar_job:42" || buttons[0].Style != discord.ButtonStyleSecondary || buttons[0].Label != "Pausar" {
+		t.Fatalf("pause button = %+v", buttons[0])
 	}
-	if button.Style != discord.ButtonStyleDanger {
-		t.Fatalf("style = %v, want danger", button.Style)
+	if buttons[1].CustomID != "detener_job:42" || buttons[1].Style != discord.ButtonStyleDanger || buttons[1].Label != "Detener busqueda" {
+		t.Fatalf("stop button = %+v", buttons[1])
 	}
-	if button.Label != "Detener busqueda" {
-		t.Fatalf("label = %q, want Detener busqueda", button.Label)
+	if buttons[2].Style != discord.ButtonStyleLink || buttons[2].URL != uadePortalURL || buttons[2].Label != "Abrir UADE" {
+		t.Fatalf("link button = %+v", buttons[2])
 	}
 }
 

@@ -49,10 +49,11 @@ type Interaction struct {
 // InteractionData mirrors Discord's interaction "data" object across slash
 // commands, modal submits and autocomplete requests.
 type InteractionData struct {
-	Name     string          `json:"name"`
-	CustomID string          `json:"custom_id"`
-	Options  []Option        `json:"options"`
-	Values   json.RawMessage `json:"components"`
+	Name         string          `json:"name"`
+	CustomID     string          `json:"custom_id"`
+	Options      []Option        `json:"options"`
+	Values       json.RawMessage `json:"components"`
+	SelectValues []string        `json:"values,omitempty"`
 }
 
 // Member mirrors Discord's resolved guild-member object attached to an
@@ -705,8 +706,41 @@ func (d CommandDispatcher) createSearch(ctx context.Context, userID, channelID, 
 			d.OnJobCreated(strconv.FormatInt(id, 10))
 		}
 	}
-	summary := filterSummaryBlock(label, code, materiaName, turno, ofrecimiento, dias, sedes, periodo)
-	return card(cardSuccess, summary+"\n**Monitoreo:** activo"), nil
+	materiaLine := fmt.Sprintf("`%s`", code)
+	if materiaName != "" {
+		materiaLine += " — " + materiaName
+	}
+	desc := "**" + materiaLine + "**"
+	if label != "" && label != code {
+		desc = "**" + label + "**\n" + materiaLine
+	}
+	diasText := "Todos los días"
+	if len(dias) > 0 {
+		diasText = strings.Join(dias, ", ")
+	}
+	fields := []embedField{
+		{Name: "Listado", Value: sso.ParsePeriodo(periodo).Label(), Inline: true},
+		{Name: "Turno", Value: turno, Inline: true},
+		{Name: "Ofrecimiento", Value: capitalizeFirst(ofrecimiento), Inline: true},
+		{Name: "Días", Value: diasText, Inline: true},
+		{Name: "Monitoreo", Value: "Activo", Inline: true},
+	}
+	if len(sedes) > 0 {
+		fields = append(fields, embedField{Name: "Sedes excluidas", Value: strings.Join(sedes, ", "), Inline: true})
+	}
+	var components []any
+	if idErr == nil && id > 0 {
+		components = []any{map[string]any{
+			"type": 1,
+			"components": []any{map[string]any{
+				"type":      2,
+				"style":     4,
+				"label":     "Detener búsqueda",
+				"custom_id": detenerButtonPrefix + strconv.FormatInt(id, 10),
+			}},
+		}}
+	}
+	return cardWithFields("Búsqueda creada", cardSuccess.Color, desc, fields, "", components...), nil
 }
 
 // resolveMateriaName returns the materia's name and, when it has to ask UADE,
@@ -814,17 +848,24 @@ func (d CommandDispatcher) resolveMateriaName(ctx context.Context, userID, code,
 }
 
 func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool, filter string) (InteractionResponse, error) {
-	type jobRow struct {
-		id                 int64
-		owner, label       string
-		status, rawFilters string
-		channelID, guildID sql.NullString
-		lastPolled         sql.NullInt64
-		lastOutcome        string
-		lastNotifiedState  string
-		accountPauseReason sql.NullString
+	if !admin {
+		return d.estadoUserView(ctx, userID, 0, false)
 	}
+	return d.estadoAdminView(ctx, filter)
+}
 
+type estadoJobRow struct {
+	id                 int64
+	owner, label       string
+	status, rawFilters string
+	channelID, guildID sql.NullString
+	lastPolled         sql.NullInt64
+	lastOutcome        string
+	lastNotifiedState  string
+	accountPauseReason sql.NullString
+}
+
+func (d CommandDispatcher) loadEstadoJobs(ctx context.Context, userID string, admin bool, filter string) ([]estadoJobRow, error) {
 	query := `SELECT j.id,j.discord_user_id,COALESCE(j.label,''),j.status,j.filtros_json,j.channel_id,j.guild_id,j.last_polled_at,COALESCE(j.last_outcome,''),COALESCE(j.last_notified_state,''),u.pause_reason FROM jobs j LEFT JOIN users u ON u.discord_user_id=j.discord_user_id`
 	args := []any{}
 	if !admin {
@@ -837,78 +878,100 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 	query += ` ORDER BY j.id LIMIT 25`
 	rows, err := d.DB.QueryContext(ctx, query, args...)
 	if err != nil {
-		return InteractionResponse{}, err
+		return nil, err
 	}
-	jobs := make([]jobRow, 0, 25)
+	jobs := make([]estadoJobRow, 0, 25)
 	for rows.Next() {
-		var job jobRow
+		var job estadoJobRow
 		if err = rows.Scan(&job.id, &job.owner, &job.label, &job.status, &job.rawFilters, &job.channelID, &job.guildID, &job.lastPolled, &job.lastOutcome, &job.lastNotifiedState, &job.accountPauseReason); err != nil {
 			rows.Close()
-			return InteractionResponse{}, err
+			return nil, err
 		}
 		jobs = append(jobs, job)
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
-		return InteractionResponse{}, err
+		return nil, err
 	}
 	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
+func (d CommandDispatcher) estadoAdminView(ctx context.Context, filter string) (InteractionResponse, error) {
+	jobs, err := d.loadEstadoJobs(ctx, "", true, filter)
+	if err != nil {
 		return InteractionResponse{}, err
 	}
-
-	if admin {
-		lines := []string{}
-		for _, job := range jobs {
-			filters := parseJobFilters(job.rawFilters)
-			materia := filters.MateriaCodigo
-			if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
-				materia += " - " + name
-			}
-			lastOutcome := lastOutcomeLine(ctx, d.DB, job.id, job.lastOutcome)
-			label := job.label
-			if label == "" {
-				label = "sin etiqueta"
-			}
-			identity := materia
-			if label != filters.MateriaCodigo {
-				identity = label + " - " + materia
-			}
-			status := formatJobStatusText(job.status, sql.NullString{})
-			lines = append(lines, fmt.Sprintf("**#%d** %s · %s · %s %s · %s · %s · %s", job.id, d.adminIdentity(job.guildID.String, job.owner), identity, filters.Turno, diasLabel(filters.Dias, "/"), status, formatJobLocation(job.guildID, job.channelID), lastOutcome))
+	lines := []string{}
+	for _, job := range jobs {
+		filters := parseJobFilters(job.rawFilters)
+		materia := filters.MateriaCodigo
+		if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
+			materia += " - " + name
 		}
-		pending, err := d.pendingSearchLine(ctx, true, userID, filter)
-		if err != nil {
-			return InteractionResponse{}, err
+		lastOutcome := lastOutcomeLine(ctx, d.DB, job.id, job.lastOutcome)
+		label := job.label
+		if label == "" {
+			label = "sin etiqueta"
 		}
-		if pending != "" {
-			lines = append(lines, pending)
+		identity := materia
+		if label != filters.MateriaCodigo {
+			identity = label + " - " + materia
 		}
-		if len(lines) == 0 {
-			return message("No hay búsquedas para mostrar."), nil
-		}
-		return message(truncateAdminList(lines)), nil
+		status := formatJobStatusText(job.status, sql.NullString{})
+		lines = append(lines, fmt.Sprintf("**#%d** %s · %s · %s %s · %s · %s · %s", job.id, d.adminIdentity(job.guildID.String, job.owner), identity, filters.Turno, diasLabel(filters.Dias, "/"), status, formatJobLocation(job.guildID, job.channelID), lastOutcome))
 	}
+	pending, err := d.pendingSearchLine(ctx, true, "", filter)
+	if err != nil {
+		return InteractionResponse{}, err
+	}
+	if pending != "" {
+		lines = append(lines, pending)
+	}
+	if len(lines) == 0 {
+		return message("No hay búsquedas para mostrar."), nil
+	}
+	return message(truncateAdminList(lines)), nil
+}
 
-	pending, err := d.pendingSearchLine(ctx, false, userID, filter)
+func (d CommandDispatcher) estadoUserView(ctx context.Context, userID string, selectedJobID int64, updateInPlace bool) (InteractionResponse, error) {
+	jobs, err := d.loadEstadoJobs(ctx, userID, false, "")
+	if err != nil {
+		return InteractionResponse{}, err
+	}
+	pending, err := d.pendingSearchLine(ctx, false, userID, "")
 	if err != nil {
 		return InteractionResponse{}, err
 	}
 	if len(jobs) == 0 && pending == "" {
-		return message("No hay búsquedas para mostrar."), nil
+		resp := message("No hay búsquedas para mostrar.")
+		if updateInPlace {
+			resp.Type = 7
+			if data, ok := resp.Data.(map[string]any); ok {
+				data["components"] = []any{}
+			}
+		}
+		return resp, nil
 	}
 
 	const maxVacancyBullets = 5
 	fields := make([]embedField, 0, len(jobs))
+	selectOptions := make([]any, 0, len(jobs))
+	var selectedJob *estadoJobRow
 	activeCount, pausedCount, foundCount := 0, 0, 0
 	accountPauseReason := ""
 
-	for _, job := range jobs {
+	for i := range jobs {
+		job := jobs[i]
 		filters := parseJobFilters(job.rawFilters)
 		periodo := sso.ParsePeriodo(filters.Periodo)
 		showCursada := periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI
+		materiaName := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo)
 		materia := filters.MateriaCodigo
-		if name := lookupMateriaNombre(ctx, d.DB, filters.MateriaCodigo); name != "" {
-			materia += " — " + name
+		if materiaName != "" {
+			materia += " — " + materiaName
 		}
 		if accountPauseReason == "" && job.accountPauseReason.Valid && job.accountPauseReason.String != "" {
 			accountPauseReason = job.accountPauseReason.String
@@ -989,6 +1052,18 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 			Name:  fieldName,
 			Value: strings.Join(valueLines, "\n"),
 		})
+
+		optLabel := truncateChoiceName(formatJobChoiceLabel(job.label, filters, materiaName))
+		opt := map[string]any{
+			"label": optLabel,
+			"value": strconv.FormatInt(job.id, 10),
+		}
+		if job.id == selectedJobID {
+			opt["default"] = true
+			copyJob := job
+			selectedJob = &copyJob
+		}
+		selectOptions = append(selectOptions, opt)
 	}
 
 	summaryParts := []string{}
@@ -1031,7 +1106,47 @@ func (d CommandDispatcher) estado(ctx context.Context, userID string, admin bool
 		color = cardWarning.Color
 	}
 
-	return cardWithFields("Tus búsquedas", color, strings.Join(descParts, "\n"), fields, ""), nil
+	var components []any
+	if len(selectOptions) > 0 {
+		components = append(components, map[string]any{
+			"type": 1,
+			"components": []any{map[string]any{
+				"type":        3,
+				"custom_id":   "estado_select",
+				"placeholder": "Elegí una búsqueda para gestionar…",
+				"options":     selectOptions,
+			}},
+		})
+		actionButtons := []any{}
+		if selectedJob != nil {
+			idStr := strconv.FormatInt(selectedJob.id, 10)
+			if selectedJob.status == "paused_by_user" {
+				actionButtons = append(actionButtons, map[string]any{
+					"type": 2, "style": 3, "label": "Reanudar", "custom_id": "estado_reanudar:" + idStr,
+				})
+			} else {
+				actionButtons = append(actionButtons, map[string]any{
+					"type": 2, "style": 2, "label": "Pausar", "custom_id": "estado_pausar:" + idStr,
+				})
+			}
+			actionButtons = append(actionButtons, map[string]any{
+				"type": 2, "style": 4, "label": "Detener", "custom_id": "estado_detener:" + idStr,
+			})
+		}
+		actionButtons = append(actionButtons, map[string]any{
+			"type": 2, "style": 2, "label": "Actualizar", "custom_id": "estado_refresh",
+		})
+		components = append(components, map[string]any{
+			"type":       1,
+			"components": actionButtons,
+		})
+	}
+
+	resp := cardWithFields("Tus búsquedas", color, strings.Join(descParts, "\n"), fields, "", components...)
+	if updateInPlace {
+		resp.Type = 7
+	}
+	return resp, nil
 }
 
 func capitalizeFirst(s string) string {
@@ -1141,11 +1256,16 @@ func (d CommandDispatcher) adminStats(ctx context.Context) (InteractionResponse,
 		}
 	}
 	stats := d.sysStats()(d.DBPath)
-	return message(fmt.Sprintf("Usuarios: %d\nBúsquedas: %d\nCuentas pausadas: %d\nResultados registrados: %d\nRAM del proceso: %s\nSwap del proceso: %s\nTamaño de la base de datos: %s",
-		users, jobs, paused, history,
-		sysstats.FormatOrUnavailable(stats.RSSAvailable, stats.RSSBytes),
-		sysstats.FormatOrUnavailable(stats.SwapAvailable, stats.SwapBytes),
-		sysstats.FormatOrUnavailable(stats.DBSizeAvailable, stats.DBSizeBytes))), nil
+	fields := []embedField{
+		{Name: "Usuarios", Value: strconv.Itoa(users), Inline: true},
+		{Name: "Búsquedas", Value: strconv.Itoa(jobs), Inline: true},
+		{Name: "Cuentas pausadas", Value: strconv.Itoa(paused), Inline: true},
+		{Name: "Resultados registrados", Value: strconv.Itoa(history), Inline: true},
+		{Name: "RAM del proceso", Value: sysstats.FormatOrUnavailable(stats.RSSAvailable, stats.RSSBytes), Inline: true},
+		{Name: "Swap del proceso", Value: sysstats.FormatOrUnavailable(stats.SwapAvailable, stats.SwapBytes), Inline: true},
+		{Name: "Tamaño de la base de datos", Value: sysstats.FormatOrUnavailable(stats.DBSizeAvailable, stats.DBSizeBytes), Inline: true},
+	}
+	return cardWithFields("Estadísticas del bot", cardInfo.Color, "", fields, ""), nil
 }
 
 func (d CommandDispatcher) adminUserStats(ctx context.Context, guildID, userID string) (InteractionResponse, error) {
@@ -1163,11 +1283,18 @@ func (d CommandDispatcher) adminUserStats(ctx context.Context, guildID, userID s
 	}
 	_ = d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE discord_user_id=?`, userID).Scan(&jobs)
 	_ = d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM command_log WHERE discord_user_id=?`, userID).Scan(&commands)
-	pause := "no"
-	if reason.Valid {
-		pause = reason.String
+	pause := "Sin pausa"
+	color := cardInfo.Color
+	if reason.Valid && reason.String != "" {
+		pause = formatPauseReason(reason.String)
+		color = cardWarning.Color
 	}
-	return message(fmt.Sprintf("Usuario: %s\nBúsquedas: %d\nComandos: %d\nPausa: %s", d.adminIdentity(guildID, userID), jobs, commands, pause)), nil
+	fields := []embedField{
+		{Name: "Búsquedas", Value: strconv.Itoa(jobs), Inline: true},
+		{Name: "Comandos", Value: strconv.Itoa(commands), Inline: true},
+		{Name: "Pausa", Value: pause, Inline: true},
+	}
+	return cardWithFields("Estadísticas de cuenta", color, "**Usuario:** "+d.adminIdentity(guildID, userID), fields, ""), nil
 }
 
 // superadminAgregar grants admin-* access to targetID by upserting a row in
@@ -1283,6 +1410,38 @@ func (d CommandDispatcher) autocomplete(ctx context.Context, userID string, in I
 	}
 	choices := []any{}
 	for _, option := range in.Data.Options {
+		if option.Name == "cod_materia" && (option.Focused || in.Data.Name == "buscar") {
+			queryText := foldSearchText(fmt.Sprint(option.Value))
+			if option.Value == nil {
+				queryText = ""
+			}
+			rows, err := d.DB.QueryContext(ctx, `SELECT codigo, nombre FROM materias ORDER BY codigo`)
+			if err != nil {
+				return InteractionResponse{}, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var codigo, nombre string
+				if err = rows.Scan(&codigo, &nombre); err != nil {
+					return InteractionResponse{}, err
+				}
+				if queryText != "" {
+					haystack := foldSearchText(codigo + " " + nombre)
+					if !strings.Contains(haystack, queryText) {
+						continue
+					}
+				}
+				label := codigo
+				if strings.TrimSpace(nombre) != "" {
+					label = codigo + " - " + strings.TrimSpace(nombre)
+				}
+				choices = append(choices, map[string]any{"name": truncateChoiceName(label), "value": codigo})
+				if len(choices) >= 25 {
+					break
+				}
+			}
+			return InteractionResponse{Type: 8, Data: map[string]any{"choices": choices}}, rows.Err()
+		}
 		if option.Name == "usuario" {
 			rows, err := d.DB.QueryContext(ctx, `SELECT discord_user_id FROM users ORDER BY discord_user_id LIMIT 25`)
 			if err != nil {
@@ -1376,6 +1535,15 @@ func truncateChoiceName(value string) string {
 		return value
 	}
 	return string([]rune(value)[:99]) + "…"
+}
+
+// foldSearchText lowercases and strips common Spanish diacritics so typing
+// "algebra" or "programacion" matches "ÁLGEBRA" and "PROGRAMACIÓN".
+func foldSearchText(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	return strings.NewReplacer(
+		"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u",
+	).Replace(s)
 }
 
 func (d CommandDispatcher) logCommand(ctx context.Context, userID, name, guild string) error {

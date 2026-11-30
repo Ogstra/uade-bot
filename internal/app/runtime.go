@@ -331,14 +331,18 @@ func notificationText(event scheduler.Event) string {
 		}
 	}
 	identity := notificationIdentity(event.Job, event.Outcome)
-	if event.Kind == "vacancy_gone" {
-		return fmt.Sprintf("Se agotaron las vacantes para **%s** (0 cupos). Sigo buscando y te aviso si vuelven a aparecer.", identity)
-	}
-	header := fmt.Sprintf("Se encontro una vacante para **%s**.", identity)
-	if event.Updated {
-		header = fmt.Sprintf("Cambiaron las vacantes para **%s**.", identity)
-	}
 	periodo := sso.ParsePeriodo(event.Job.Periodo)
+	periodoSuffix := ""
+	if periodo != sso.PeriodoCuatrimestre {
+		periodoSuffix = " (" + periodo.Label() + ")"
+	}
+	if event.Kind == "vacancy_gone" {
+		return fmt.Sprintf("Se agotaron las vacantes para **%s**%s (0 cupos). Sigo buscando y te aviso si vuelven a aparecer.", identity, periodoSuffix)
+	}
+	header := fmt.Sprintf("Se encontro una vacante para **%s**%s.", identity, periodoSuffix)
+	if event.Updated {
+		header = fmt.Sprintf("Cambiaron las vacantes para **%s**%s.", identity, periodoSuffix)
+	}
 	showFechaCursada := periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI
 	lines := []string{header}
 	for _, vacancy := range event.Outcome.Vacancies {
@@ -359,7 +363,11 @@ func notificationText(event scheduler.Event) string {
 		}
 		cuposLine := fmt.Sprintf("**%d cupos**", vacancy.Cupos)
 		if vacancy.PriorCupos > 0 && vacancy.PriorCupos != vacancy.Cupos {
-			cuposLine = fmt.Sprintf("**%d cupos** (antes %d)", vacancy.Cupos, vacancy.PriorCupos)
+			arrow := "📈"
+			if vacancy.Cupos < vacancy.PriorCupos {
+				arrow = "📉"
+			}
+			cuposLine = fmt.Sprintf("%s **%d cupos** (antes %d)", arrow, vacancy.Cupos, vacancy.PriorCupos)
 		}
 		lines = append(lines, cuposLine)
 	}

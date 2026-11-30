@@ -17,8 +17,14 @@ func New(token string) Notifier {
 	return Notifier{Rest: rest.NewChannels(client, discord.AllowedMentions{}), Users: rest.NewUsers(client)}
 }
 
+const uadePortalURL = "https://inscripciones.uade.edu.ar/"
+
 func VacancyActionRow(jobID string) discord.ActionRowComponent {
-	return discord.NewActionRow(discord.NewDangerButton("Detener busqueda", "detener_job:"+jobID))
+	return discord.NewActionRow(
+		discord.NewSecondaryButton("Pausar", "pausar_job:"+jobID),
+		discord.NewDangerButton("Detener busqueda", "detener_job:"+jobID),
+		discord.NewLinkButton("Abrir UADE", uadePortalURL),
+	)
 }
 
 func genericMessageCreate(content string, components []discord.LayoutComponent) discord.MessageCreate {

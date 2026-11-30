@@ -62,7 +62,7 @@ func truncateRunes(s string, max int) string {
 
 // cardWithFields renders an ephemeral embed with structured fields while
 // staying safely inside Discord's per-field and total-embed character limits.
-func cardWithFields(title string, color int, description string, fields []embedField, footer string) InteractionResponse {
+func cardWithFields(title string, color int, description string, fields []embedField, footer string, components ...any) InteractionResponse {
 	title = truncateRunes(title, embedMaxFieldName)
 	total := utf8.RuneCountInString(title) + utf8.RuneCountInString(description) + utf8.RuneCountInString(footer)
 	rendered := make([]any, 0, len(fields))
@@ -113,9 +113,13 @@ func cardWithFields(title string, color int, description string, fields []embedF
 	if footer != "" {
 		embed["footer"] = map[string]any{"text": footer}
 	}
-	return InteractionResponse{Type: 4, Data: map[string]any{
+	data := map[string]any{
 		"embeds":           []any{embed},
 		"flags":            ephemeral,
 		"allowed_mentions": map[string]any{"parse": []string{}},
-	}}
+	}
+	if len(components) > 0 {
+		data["components"] = components
+	}
+	return InteractionResponse{Type: 4, Data: data}
 }

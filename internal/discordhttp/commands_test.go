@@ -419,7 +419,7 @@ func TestAdminStatsIncludesProcessAndDatabaseSizeMetrics(t *testing.T) {
 		return sysstats.Stats{RSSBytes: 104857600, RSSAvailable: true, SwapAvailable: false, DBSizeBytes: 4096, DBSizeAvailable: true}
 	}
 	content := responseContent(dispatchJSON(t, d, command("admin", "admin-stats", "8", nil)))
-	for _, want := range []string{"RAM del proceso: 100.0 MB", "Swap del proceso: no disponible", "Tamaño de la base de datos: 4.0 KB"} {
+	for _, want := range []string{"RAM del proceso\n100.0 MB", "Swap del proceso\nno disponible", "Tamaño de la base de datos\n4.0 KB"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("respuesta no contiene %q: %q", want, content)
 		}
@@ -759,7 +759,7 @@ func TestBuscarResolvesMateriaPersistsBeforeCallbackAndConfirmsMonitoring(t *tes
 	}
 	options := []map[string]any{{"name": "cod_materia", "value": "3.1.050"}, {"name": "turno", "value": "Noche"}, {"name": "ofrecimiento", "value": "curricular"}, {"name": "dias", "value": "LU"}}
 	content := responseContent(dispatchJSON(t, d, command("owner", "buscar", "0", options)))
-	for _, want := range []string{"3.1.050", "PROGRAMACIÓN 2", "Monitoreo", "activo"} {
+	for _, want := range []string{"3.1.050", "PROGRAMACIÓN 2", "Monitoreo", "Activo"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("missing %q: %s", want, content)
 		}
@@ -1258,7 +1258,7 @@ func TestBuscarFiltersInvalidDaysAndShowsSummary(t *testing.T) {
 		{"name": "dias", "value": "lu,xx,MI"},
 	}
 	out := dispatchJSON(t, d, command("owner", "buscar", "0", options))
-	for _, want := range []string{"**Materia:**", "**Turno:**", "**Ofrecimiento:**", "**Dias:**"} {
+	for _, want := range []string{"3.1.050", "Algoritmos", "Turno\nNoche", "Ofrecimiento\nCurricular", "Días\nLU, MI"} {
 		if !strings.Contains(responseContent(out), want) {
 			t.Fatalf("respuesta no contiene %q: %s", want, responseContent(out))
 		}

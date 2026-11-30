@@ -355,7 +355,12 @@ func OnComponentInteraction(dispatcher Dispatcher, projections ...*Projection) f
 		observeInteraction(projectionOf(projections), e.GuildID(), e.Member(), e.User())
 		in := base(e.GuildID(), interactionChannelID(e.Channel()), e.Member(), e.User())
 		in.Type = 3
-		in.Data = discordhttp.InteractionData{CustomID: e.Data.CustomID()}
+		in.ApplicationID = e.ApplicationID().String()
+		data := discordhttp.InteractionData{CustomID: e.Data.CustomID()}
+		if sel, ok := e.Data.(discord.StringSelectMenuInteractionData); ok {
+			data.SelectValues = sel.Values
+		}
+		in.Data = data
 		dispatchAndRespond(dispatcher, e.ID().String(), e.Token(), in, defaultRespond)
 	}
 }
