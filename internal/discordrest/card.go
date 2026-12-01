@@ -22,13 +22,14 @@ type Card struct {
 // Discord's own role palette, so the cards look native in the client rather
 // than like a third-party theme.
 var (
-	CardVacancy       = Card{Title: "Vacante encontrada", Color: 0x57f287}
-	CardVacancyUpdate = Card{Title: "Cambio en vacantes", Color: 0x57f287}
-	CardVacancyGone   = Card{Title: "Vacantes agotadas", Color: 0xe67e22}
-	CardPaused        = Card{Title: "Búsquedas en pausa", Color: 0xfee75c}
-	CardResumed       = Card{Title: "Búsquedas reactivadas", Color: 0x57f287}
-	CardAction        = Card{Title: "Acción requerida", Color: 0xed4245}
-	CardInfo          = Card{Title: "UADE Bot", Color: 0x5865f2}
+	CardVacancy         = Card{Title: "Vacante encontrada", Color: 0x57f287}
+	CardVacancyUpdate   = Card{Title: "Cambio en vacantes", Color: 0x57f287}
+	CardVacancyReminder = Card{Title: "🔔 Recordatorio de vacante", Color: 0xfee75c}
+	CardVacancyGone     = Card{Title: "Vacantes agotadas", Color: 0xe67e22}
+	CardPaused          = Card{Title: "Búsquedas en pausa", Color: 0xfee75c}
+	CardResumed         = Card{Title: "Búsquedas reactivadas", Color: 0x57f287}
+	CardAction          = Card{Title: "Acción requerida", Color: 0xed4245}
+	CardInfo            = Card{Title: "UADE Bot", Color: 0x5865f2}
 )
 
 // quoteBody puts every line behind a blockquote marker, including empty ones,

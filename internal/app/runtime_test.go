@@ -1134,3 +1134,32 @@ func TestNotificationUpdateAndVacancyGoneCardsAndRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationInsistentReminderCardAndActionRow(t *testing.T) {
+	ev := vacancyNotificationEvent("channel")
+	ev.Kind = "vacancy_reminder"
+	ev.Job.NotifyMode = scheduler.NotifyModeInsistent
+	ev.DeliveryKey = strings.Repeat("e", 64)
+	ev.ReminderIndex = 2
+	ev.ReminderTotal = 5
+
+	if got := eventCard(ev); got != discordrest.CardVacancyReminder {
+		t.Fatalf("reminder card = %+v, want %+v", got, discordrest.CardVacancyReminder)
+	}
+	text := notificationText(ev)
+	if !strings.Contains(text, "🔔 Recordatorio (2/5)") {
+		t.Fatalf("reminder text missing counter: %q", text)
+	}
+	msgs := notificationMessages(ev, notificationRouteDM)
+	if len(msgs) != 1 || len(msgs[0].Components) != 1 {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	row := msgs[0].Components[0].(discord.ActionRowComponent)
+	buttons := actionRowButtons(row)
+	if len(buttons) != 4 {
+		t.Fatalf("insistent buttons = %d, want 4", len(buttons))
+	}
+	if buttons[0].CustomID != "silenciar_job:42" || buttons[0].Label != "Silenciar alarma" {
+		t.Fatalf("first button = %+v, want silenciar_job:42", buttons[0])
+	}
+}

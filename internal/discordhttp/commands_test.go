@@ -1468,3 +1468,32 @@ func TestDispatchInteractionMatchesDispatchForEquivalentPayload(t *testing.T) {
 		t.Fatalf("DispatchInteraction produced %+v, want %+v", viaStruct, viaJSON)
 	}
 }
+
+func TestBuscarPersistsInsistentNotifyModeAndShowsInConfirmationAndEstado(t *testing.T) {
+	d := testDispatcher(t)
+	seedCredentials(t, d, "owner", "u", "p", "https://inscripcionespia.uade.edu.ar/x?param=v")
+	d.ResolveMateria = func(context.Context, string, string, string) (string, error) { return "Álgebra", nil }
+
+	options := []map[string]any{
+		{"name": "cod_materia", "value": "3.1.050"},
+		{"name": "turno", "value": "Noche"},
+		{"name": "ofrecimiento", "value": "curricular"},
+		{"name": "listado", "value": "verano"},
+		{"name": "notificacion", "value": "insistente"},
+	}
+	out := dispatchJSON(t, d, command("owner", "buscar", "0", options))
+	if !strings.Contains(responseContent(out), "Notificación\n🔔 Insistente") {
+		t.Fatalf("buscar confirmation missing insistent mode:\n%s", responseContent(out))
+	}
+	var raw string
+	if err := d.DB.QueryRow(`SELECT filtros_json FROM jobs WHERE discord_user_id='owner'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if got := parseJobFilters(raw).Notificacion; got != "insistente" {
+		t.Fatalf("persisted Notificacion = %q, want insistente (raw=%s)", got, raw)
+	}
+	estadoOut := dispatchJSON(t, d, command("owner", "estado", "0", nil))
+	if !strings.Contains(responseContent(estadoOut), "🔔 Insistente") {
+		t.Fatalf("/estado missing insistent badge:\n%s", responseContent(estadoOut))
+	}
+}

@@ -50,6 +50,13 @@ type Outcome struct {
 	MateriaNombre string
 }
 
+const (
+	NotifyModeChanges       = "cambios"
+	NotifyModeInsistent     = "insistente"
+	InsistentRepeatInterval = 2 * time.Minute
+	MaxInsistentReminders   = 5
+)
+
 type Job struct {
 	Account       string
 	ID            string
@@ -57,6 +64,7 @@ type Job struct {
 	MateriaCodigo string
 	Label         string
 	Periodo       string
+	NotifyMode    string
 	Run           func(context.Context) (Outcome, error)
 }
 
@@ -94,12 +102,14 @@ type Store interface {
 }
 
 type Event struct {
-	Kind        string
-	Job         Job
-	Outcome     Outcome
-	Reason      string
-	DeliveryKey string
-	Updated     bool
+	Kind          string
+	Job           Job
+	Outcome       Outcome
+	Reason        string
+	DeliveryKey   string
+	Updated       bool
+	ReminderIndex int
+	ReminderTotal int
 }
 
 type Notifier interface {
@@ -118,6 +128,13 @@ func WithClock(clock Clock) Option {
 func WithStore(store Store) Option          { return func(s *Scheduler) { s.store = store } }
 func WithNotifier(notifier Notifier) Option { return func(s *Scheduler) { s.notifier = notifier } }
 
+type insistentState struct {
+	VacancyKey string
+	LastSentAt time.Time
+	SentCount  int
+	Silenced   bool
+}
+
 // Scheduler selects one job per account on each tick, serializes work within
 // an account, and applies one global concurrency cap across overlapping ticks.
 type Scheduler struct {
@@ -134,6 +151,7 @@ type Scheduler struct {
 	notifier  Notifier
 	memory    map[string]AccountState
 	notifyMem map[string]NotificationState
+	insistent map[string]insistentState
 	wg        sync.WaitGroup
 }
 
@@ -145,7 +163,7 @@ func New(limit int, options ...Option) *Scheduler {
 		jobs: map[string][]Job{}, byID: map[string]Job{}, pointer: map[string]int{},
 		inFlight: map[string]bool{}, immediate: map[string][]string{}, queued: map[string]bool{},
 		sem: make(chan struct{}, limit), clock: realClock{}, memory: map[string]AccountState{},
-		notifyMem: map[string]NotificationState{},
+		notifyMem: map[string]NotificationState{}, insistent: map[string]insistentState{},
 	}
 	for _, option := range options {
 		option(s)
@@ -208,6 +226,7 @@ func (s *Scheduler) Reconcile(ctx context.Context, factory func(PersistedJob) (J
 		if _, keep := desired[id]; !keep {
 			delete(s.byID, id)
 			delete(s.queued, id)
+			delete(s.insistent, id)
 		}
 	}
 	s.jobs = make(map[string][]Job)
@@ -644,6 +663,21 @@ func (s *Scheduler) saveNotificationState(ctx context.Context, id string, state 
 	return nil
 }
 
+// SilenceJob stops insistent reminders for jobID until the vacancy state changes.
+func (s *Scheduler) SilenceJob(jobID string) {
+	s.mu.Lock()
+	st := s.insistent[jobID]
+	st.Silenced = true
+	s.insistent[jobID] = st
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) clearInsistent(jobID string) {
+	s.mu.Lock()
+	delete(s.insistent, jobID)
+	s.mu.Unlock()
+}
+
 func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcome) error {
 	prior, err := s.notificationState(ctx, job.ID)
 	if err != nil {
@@ -651,15 +685,18 @@ func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcom
 	}
 	if outcome.Code == "no_vacancies" {
 		if prior.VacancyKey == "" {
+			s.clearInsistent(job.ID)
 			return nil
 		}
 		if s.notifier == nil {
+			s.clearInsistent(job.ID)
 			return s.saveNotificationState(ctx, job.ID, NotificationState{})
 		}
 		deliveryKey := notificationDeliveryKey(job, outcome)
 		if err = s.notifier.Notify(ctx, Event{Kind: "vacancy_gone", Job: job, Outcome: outcome, DeliveryKey: deliveryKey}); err != nil {
 			return err
 		}
+		s.clearInsistent(job.ID)
 		if s.store != nil {
 			return s.store.CommitNotificationDelivery(ctx, job.ID, deliveryKey, NotificationState{})
 		}
@@ -670,6 +707,43 @@ func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcom
 	}
 	key, max := vacancyFingerprint(outcome.Vacancies)
 	if prior.VacancyKey == key {
+		if job.NotifyMode != NotifyModeInsistent || s.notifier == nil {
+			return nil
+		}
+		now := s.clock.Now()
+		s.mu.Lock()
+		st := s.insistent[job.ID]
+		if st.VacancyKey != key {
+			s.insistent[job.ID] = insistentState{VacancyKey: key, LastSentAt: now}
+			s.mu.Unlock()
+			return nil
+		}
+		if st.Silenced || st.SentCount >= MaxInsistentReminders || now.Sub(st.LastSentAt) < InsistentRepeatInterval {
+			s.mu.Unlock()
+			return nil
+		}
+		nextIndex := st.SentCount + 1
+		s.mu.Unlock()
+
+		deliveryKey := fmt.Sprintf("%s:r%d", notificationDeliveryKey(job, outcome), nextIndex)
+		if err = s.notifier.Notify(ctx, Event{
+			Kind:          "vacancy_reminder",
+			Job:           job,
+			Outcome:       outcome,
+			DeliveryKey:   deliveryKey,
+			ReminderIndex: nextIndex,
+			ReminderTotal: MaxInsistentReminders,
+		}); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		st = s.insistent[job.ID]
+		if st.VacancyKey == key {
+			st.LastSentAt = now
+			st.SentCount = nextIndex
+			s.insistent[job.ID] = st
+		}
+		s.mu.Unlock()
 		return nil
 	}
 	if s.notifier == nil {
@@ -690,6 +764,13 @@ func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcom
 	deliveryKey := notificationDeliveryKey(job, eventOutcome)
 	if err = s.notifier.Notify(ctx, Event{Kind: "vacancy", Job: job, Outcome: eventOutcome, DeliveryKey: deliveryKey, Updated: updated}); err != nil {
 		return err
+	}
+	if job.NotifyMode == NotifyModeInsistent {
+		s.mu.Lock()
+		s.insistent[job.ID] = insistentState{VacancyKey: key, LastSentAt: s.clock.Now()}
+		s.mu.Unlock()
+	} else {
+		s.clearInsistent(job.ID)
 	}
 	state := NotificationState{VacancyKey: key, MaxCupos: max}
 	if s.store != nil {

@@ -129,6 +129,7 @@ type CommandDispatcher struct {
 	PrepareAccount     func(context.Context, string) error
 	OnAccountActivated func(account, excludeJobID string)
 	OnJobsChanged      func()
+	OnSilenceJob       func(string)
 	SendChannel        func(channelID, content string) error
 	// ResolveMateria(ctx, userID, code, periodo) looks the materia up in the
 	// catalog of the given period ("verano" or "cuatrimestre").
@@ -622,7 +623,12 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 		rawListado = stringOption(options, "periodo")
 	}
 	periodo := string(sso.ParsePeriodo(rawListado))
-	filters, _ := json.Marshal(map[string]any{"materiaCodigo": code, "turno": turno, "ofrecimiento": ofrecimiento, "dias": dias, "sedesExcluidas": sedes, "periodo": periodo})
+	notificacion := normalizeNotifyMode(stringOption(options, "notificacion"))
+	filterMap := map[string]any{"materiaCodigo": code, "turno": turno, "ofrecimiento": ofrecimiento, "dias": dias, "sedesExcluidas": sedes, "periodo": periodo}
+	if notificacion == "insistente" {
+		filterMap["notificacion"] = notificacion
+	}
+	filters, _ := json.Marshal(filterMap)
 	label := stringOption(options, "etiqueta")
 	if label == "" {
 		label = code
@@ -658,12 +664,12 @@ func (d CommandDispatcher) buscar(ctx context.Context, userID, channelID, guildI
 	// follows talks to UADE -- a relink, the catalog, the turno combo -- which
 	// together take longer, so it runs deferred behind a "thinking" answer.
 	return deferred(func(ctx context.Context) (InteractionResponse, error) {
-		return d.createSearch(ctx, userID, channelID, guildID, code, turno, ofrecimiento, periodo, label, string(filters), dias, sedes)
+		return d.createSearch(ctx, userID, channelID, guildID, code, turno, ofrecimiento, periodo, notificacion, label, string(filters), dias, sedes)
 	}), nil
 }
 
 // createSearch is the slow part of /buscar.
-func (d CommandDispatcher) createSearch(ctx context.Context, userID, channelID, guildID, code, turno, ofrecimiento, periodo, label, filters string, dias, sedes []string) (InteractionResponse, error) {
+func (d CommandDispatcher) createSearch(ctx context.Context, userID, channelID, guildID, code, turno, ofrecimiento, periodo, notificacion, label, filters string, dias, sedes []string) (InteractionResponse, error) {
 	if refused, ok := d.checkListingOpen(ctx, userID, periodo); !ok {
 		return refused, nil
 	}
@@ -718,11 +724,16 @@ func (d CommandDispatcher) createSearch(ctx context.Context, userID, channelID, 
 	if len(dias) > 0 {
 		diasText = strings.Join(dias, ", ")
 	}
+	notifyLabel := "Por cambios"
+	if notificacion == "insistente" {
+		notifyLabel = "🔔 Insistente"
+	}
 	fields := []embedField{
 		{Name: "Listado", Value: sso.ParsePeriodo(periodo).Label(), Inline: true},
 		{Name: "Turno", Value: turno, Inline: true},
 		{Name: "Ofrecimiento", Value: capitalizeFirst(ofrecimiento), Inline: true},
 		{Name: "Días", Value: diasText, Inline: true},
+		{Name: "Notificación", Value: notifyLabel, Inline: true},
 		{Name: "Monitoreo", Value: "Activo", Inline: true},
 	}
 	if len(sedes) > 0 {
@@ -1042,6 +1053,9 @@ func (d CommandDispatcher) estadoUserView(ctx context.Context, userID string, se
 			diasText = strings.Join(filters.Dias, ", ")
 		}
 		meta := []string{filters.Turno, diasText, formatJobLocation(job.guildID, job.channelID)}
+		if filters.Notificacion == "insistente" {
+			meta = append(meta, "🔔 Insistente")
+		}
 		if len(filters.SedesExcluidas) > 0 {
 			meta = append(meta, "Sin: "+strings.Join(filters.SedesExcluidas, ", "))
 		}

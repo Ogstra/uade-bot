@@ -27,6 +27,15 @@ func VacancyActionRow(jobID string) discord.ActionRowComponent {
 	)
 }
 
+func VacancyInsistentActionRow(jobID string) discord.ActionRowComponent {
+	return discord.NewActionRow(
+		discord.NewPrimaryButton("Silenciar alarma", "silenciar_job:"+jobID),
+		discord.NewSecondaryButton("Pausar", "pausar_job:"+jobID),
+		discord.NewDangerButton("Detener busqueda", "detener_job:"+jobID),
+		discord.NewLinkButton("Abrir UADE", uadePortalURL),
+	)
+}
+
 func genericMessageCreate(content string, components []discord.LayoutComponent) discord.MessageCreate {
 	return discord.MessageCreate{
 		Content:    content,

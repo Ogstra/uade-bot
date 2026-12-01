@@ -753,3 +753,88 @@ func TestDispatchVacancyNotifiesOnCuposDropPerCommissionAndZeroVacancies(t *test
 		t.Fatalf("reappear event=%+v, want fresh vacancy", ev)
 	}
 }
+
+func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := &fakeClock{now: now}
+	store := newMemoryStore()
+	notifier := &recordingNotifier{}
+	current := Outcome{
+		Code:      "found",
+		Vacancies: []Vacancy{{Turno: "Noche", Sede: "Lima", Horario: "18:30", Dias: []string{"LU"}, Cupos: 3}},
+	}
+	s := New(1, WithClock(clock), WithStore(store), WithNotifier(notifier))
+	s.Add(Job{Account: "a", ID: "1", NotifyMode: NotifyModeInsistent, Run: func(context.Context) (Outcome, error) {
+		return current, nil
+	}})
+
+	// 1. Initial discovery.
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 1 || notifier.last().Kind != "vacancy" {
+		t.Fatalf("initial count=%d last=%+v", notifier.count(), notifier.last())
+	}
+
+	// 2. +1m (< 2m interval) -> no reminder.
+	clock.now = now.Add(time.Minute)
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 1 {
+		t.Fatalf("premature reminder sent: count=%d", notifier.count())
+	}
+
+	// 3. +2m -> reminder 1/5.
+	clock.now = now.Add(2 * time.Minute)
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 2 {
+		t.Fatalf("reminder 1 not sent: count=%d", notifier.count())
+	}
+	ev := notifier.last()
+	if ev.Kind != "vacancy_reminder" || ev.ReminderIndex != 1 || ev.ReminderTotal != MaxInsistentReminders {
+		t.Fatalf("reminder 1 event=%+v", ev)
+	}
+
+	// 4. Silence stops further reminders for the same vacancy state.
+	s.SilenceJob("1")
+	clock.now = now.Add(4 * time.Minute)
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 2 {
+		t.Fatalf("silenced job still sent reminder: count=%d", notifier.count())
+	}
+
+	// 5. Cupos drop resets silence, notifies update, and restarts reminder cap up to 5.
+	current.Vacancies[0].Cupos = 2
+	clock.now = now.Add(5 * time.Minute)
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.count() != 3 || notifier.last().Kind != "vacancy" || !notifier.last().Updated {
+		t.Fatalf("drop after silence=%+v count=%d", notifier.last(), notifier.count())
+	}
+
+	for i := 1; i <= MaxInsistentReminders+2; i++ {
+		clock.now = now.Add(time.Duration(5+i*2) * time.Minute)
+		if err := s.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantTotal := 3 + MaxInsistentReminders
+	if notifier.count() != wantTotal {
+		t.Fatalf("cap total count=%d, want %d", notifier.count(), wantTotal)
+	}
+
+	// 6. Drop to 0 notifies vacancy_gone and clears insistent state.
+	current = Outcome{Code: "no_vacancies"}
+	if err := s.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notifier.last().Kind != "vacancy_gone" {
+		t.Fatalf("zero kind=%q, want vacancy_gone", notifier.last().Kind)
+	}
+}

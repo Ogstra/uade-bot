@@ -24,6 +24,14 @@ type jobFilters struct {
 	Dias           []string
 	SedesExcluidas []string
 	Periodo        string
+	Notificacion   string
+}
+
+func normalizeNotifyMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "insistente") {
+		return "insistente"
+	}
+	return "cambios"
 }
 
 // parseJobFilters decodes filtros_json. Invalid or empty JSON produces the
@@ -37,6 +45,7 @@ func parseJobFilters(raw string) jobFilters {
 		Dias           []string `json:"dias"`
 		SedesExcluidas []string `json:"sedesExcluidas"`
 		Periodo        string   `json:"periodo"`
+		Notificacion   string   `json:"notificacion"`
 	}
 	_ = json.Unmarshal([]byte(raw), &x)
 	return jobFilters{
@@ -46,6 +55,7 @@ func parseJobFilters(raw string) jobFilters {
 		Dias:           x.Dias,
 		SedesExcluidas: x.SedesExcluidas,
 		Periodo:        x.Periodo,
+		Notificacion:   normalizeNotifyMode(x.Notificacion),
 	}
 }
 

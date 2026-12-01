@@ -77,6 +77,20 @@ func TestVacancyActionRow(t *testing.T) {
 	}
 }
 
+func TestVacancyInsistentActionRow(t *testing.T) {
+	row := VacancyInsistentActionRow("42")
+	buttons := actionRowButtons(row)
+	if len(buttons) != 4 {
+		t.Fatalf("buttons = %d, want 4", len(buttons))
+	}
+	if buttons[0].CustomID != "silenciar_job:42" || buttons[0].Style != discord.ButtonStylePrimary || buttons[0].Label != "Silenciar alarma" {
+		t.Fatalf("silence button = %+v", buttons[0])
+	}
+	if buttons[1].CustomID != "pausar_job:42" || buttons[2].CustomID != "detener_job:42" || buttons[3].Style != discord.ButtonStyleLink {
+		t.Fatalf("remaining buttons = %+v", buttons[1:])
+	}
+}
+
 // actionRowButtons lists the buttons of an action row (disgo v0.20 dropped
 // ActionRowComponent.Buttons).
 func actionRowButtons(row discord.ActionRowComponent) []discord.ButtonComponent {

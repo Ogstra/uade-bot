@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	detenerButtonPrefix = "detener_job:"
-	pausarButtonPrefix  = "pausar_job:"
-	estadoSelectID      = "estado_select"
-	estadoRefreshID     = "estado_refresh"
-	estadoPausarPrefix  = "estado_pausar:"
-	estadoReanudarPref  = "estado_reanudar:"
-	estadoDetenerPrefix = "estado_detener:"
-	uadePortalLinkURL   = "https://inscripciones.uade.edu.ar/"
+	detenerButtonPrefix   = "detener_job:"
+	pausarButtonPrefix    = "pausar_job:"
+	silenciarButtonPrefix = "silenciar_job:"
+	estadoSelectID        = "estado_select"
+	estadoRefreshID       = "estado_refresh"
+	estadoPausarPrefix    = "estado_pausar:"
+	estadoReanudarPref    = "estado_reanudar:"
+	estadoDetenerPrefix   = "estado_detener:"
+	uadePortalLinkURL     = "https://inscripciones.uade.edu.ar/"
 )
 
 func parseJobIDPrefix(customID, prefix string) (int64, bool) {
@@ -66,6 +67,19 @@ func (d CommandDispatcher) component(ctx context.Context, userID string, in Inte
 			return InteractionResponse{}, err
 		}
 		return d.estadoUserView(ctx, userID, 0, true)
+	}
+	if id, ok := parseJobIDPrefix(customID, silenciarButtonPrefix); ok {
+		var count int
+		if err := d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE id=? AND discord_user_id=?`, id, userID).Scan(&count); err != nil {
+			return InteractionResponse{}, err
+		}
+		if count == 0 {
+			return message("No encontré esa búsqueda o no te pertenece."), nil
+		}
+		if d.OnSilenceJob != nil {
+			d.OnSilenceJob(strconv.FormatInt(id, 10))
+		}
+		return card(cardSuccess, fmt.Sprintf("Alarma silenciada para la búsqueda #%d hasta el próximo cambio de cupos.", id)), nil
 	}
 	if id, ok := parseJobIDPrefix(customID, pausarButtonPrefix); ok {
 		res, err := d.DB.ExecContext(ctx, `UPDATE jobs SET status='paused_by_user' WHERE id=? AND discord_user_id=?`, id, userID)

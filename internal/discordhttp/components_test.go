@@ -230,3 +230,29 @@ func TestBuscarAutocompleteMatchesMateriaByNameWithoutAccents(t *testing.T) {
 		t.Fatalf("choice = %#v", choice)
 	}
 }
+
+func TestComponentSilenciarJobChecksOwnershipAndCallsCallback(t *testing.T) {
+	d := testDispatcher(t)
+	id := seedComponentJob(t, d, "owner", "ch", "Algoritmos")
+	idStr := strconv.FormatInt(id, 10)
+	var silenced []string
+	d.OnSilenceJob = func(jobID string) { silenced = append(silenced, jobID) }
+
+	// Non-owner is rejected without calling OnSilenceJob.
+	intruderOut := dispatchJSON(t, d, componentInteraction("intruder", "ch", "silenciar_job:"+idStr))
+	if !strings.Contains(responseContent(intruderOut), "no te pertenece") {
+		t.Fatalf("intruder response = %q", responseContent(intruderOut))
+	}
+	if len(silenced) != 0 {
+		t.Fatalf("OnSilenceJob called for intruder: %v", silenced)
+	}
+
+	// Owner succeeds and invokes OnSilenceJob.
+	ownerOut := dispatchJSON(t, d, componentInteraction("owner", "ch", "silenciar_job:"+idStr))
+	if !strings.Contains(responseContent(ownerOut), "Alarma silenciada") {
+		t.Fatalf("owner response = %q", responseContent(ownerOut))
+	}
+	if len(silenced) != 1 || silenced[0] != idStr {
+		t.Fatalf("silenced = %v, want [%s]", silenced, idStr)
+	}
+}

@@ -68,7 +68,8 @@ type filters struct {
 	SedesExcluidas []string `json:"sedesExcluidas"`
 	// Periodo is "verano" for the summer listing; empty or "cuatrimestre"
 	// for the regular term (every search created before periods existed).
-	Periodo string `json:"periodo,omitempty"`
+	Periodo      string `json:"periodo,omitempty"`
+	Notificacion string `json:"notificacion,omitempty"`
 }
 
 type discordSender interface {
@@ -88,6 +89,8 @@ func eventCard(event scheduler.Event) discordrest.Card {
 			return discordrest.CardVacancyUpdate
 		}
 		return discordrest.CardVacancy
+	case "vacancy_reminder":
+		return discordrest.CardVacancyReminder
 	case "vacancy_gone":
 		return discordrest.CardVacancyGone
 	case "account_resumed":
@@ -142,7 +145,7 @@ type notificationMessage struct {
 }
 
 func (n outboundNotifier) Notify(ctx context.Context, event scheduler.Event) error {
-	if event.Kind == "vacancy" || event.Kind == "vacancy_gone" {
+	if event.Kind == "vacancy" || event.Kind == "vacancy_gone" || event.Kind == "vacancy_reminder" {
 		if n.progress != nil && event.DeliveryKey == "" {
 			return errors.New("notification delivery key is required")
 		}
@@ -224,7 +227,11 @@ func notificationMessages(event scheduler.Event, route notificationRoute) []noti
 		}
 		var components []discord.LayoutComponent
 		if i == len(contents)-1 {
-			components = []discord.LayoutComponent{discordrest.VacancyActionRow(event.Job.ID)}
+			if event.Kind == "vacancy_reminder" || (event.Kind == "vacancy" && event.Job.NotifyMode == scheduler.NotifyModeInsistent) {
+				components = []discord.LayoutComponent{discordrest.VacancyInsistentActionRow(event.Job.ID)}
+			} else {
+				components = []discord.LayoutComponent{discordrest.VacancyActionRow(event.Job.ID)}
+			}
 		}
 		fingerprint := sha256.Sum256([]byte(content))
 		messages[i] = notificationMessage{
@@ -340,7 +347,9 @@ func notificationText(event scheduler.Event) string {
 		return fmt.Sprintf("Se agotaron las vacantes para **%s**%s (0 cupos). Sigo buscando y te aviso si vuelven a aparecer.", identity, periodoSuffix)
 	}
 	header := fmt.Sprintf("Se encontro una vacante para **%s**%s.", identity, periodoSuffix)
-	if event.Updated {
+	if event.Kind == "vacancy_reminder" {
+		header = fmt.Sprintf("🔔 Recordatorio (%d/%d): siguen disponibles las vacantes para **%s**%s.", event.ReminderIndex, event.ReminderTotal, identity, periodoSuffix)
+	} else if event.Updated {
 		header = fmt.Sprintf("Cambiaron las vacantes para **%s**%s.", identity, periodoSuffix)
 	}
 	showFechaCursada := periodo == sso.PeriodoVerano || periodo == sso.PeriodoMRI
@@ -627,6 +636,10 @@ func (r *Runtime) pollAllActiveJobsExcept(ctx context.Context, account, excludeJ
 	}
 }
 
+func (r *Runtime) SilenceJob(id string) {
+	r.Scheduler.SilenceJob(id)
+}
+
 func (r *Runtime) JobsChanged() {
 	go func() {
 		defer recoverGoroutine("runtime.JobsChanged")
@@ -649,7 +662,7 @@ func (r *Runtime) job(record scheduler.PersistedJob) (scheduler.Job, error) {
 	if label == "" {
 		label = selected.MateriaCodigo
 	}
-	return scheduler.Job{Account: record.Account, ID: record.ID, Channel: record.Channel, MateriaCodigo: selected.MateriaCodigo, Label: label, Periodo: string(sso.ParsePeriodo(selected.Periodo)), Run: func(ctx context.Context) (scheduler.Outcome, error) {
+	return scheduler.Job{Account: record.Account, ID: record.ID, Channel: record.Channel, MateriaCodigo: selected.MateriaCodigo, Label: label, Periodo: string(sso.ParsePeriodo(selected.Periodo)), NotifyMode: selected.Notificacion, Run: func(ctx context.Context) (scheduler.Outcome, error) {
 		return r.poll(ctx, record.ID, record.Account)
 	}}, nil
 }

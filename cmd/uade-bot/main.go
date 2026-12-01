@@ -140,6 +140,7 @@ func main() {
 			SuperAdminID: os.Getenv("UADE_SUPER_ADMIN_ID"),
 			OnJobCreated: runtime.JobCreated, PrepareAccount: runtime.PrepareAccount,
 			OnAccountActivated: runtime.AccountActivated, OnJobsChanged: runtime.JobsChanged,
+			OnSilenceJob:      runtime.SilenceJob,
 			ResolveMateria:    runtime.ResolveMateria,
 			TurnosDisponibles: runtime.TurnosDisponibles,
 			RefreshListings:   runtime.RefreshListings,
