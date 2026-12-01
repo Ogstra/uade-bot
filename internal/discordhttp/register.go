@@ -32,7 +32,7 @@ func opt(name, description string, required, autocomplete bool) commandOption {
 // guild ID argument or guild-specific fallback.
 func GlobalCommands() []globalCommand {
 	buscar := []commandOption{
-		opt("cod_materia", "Codigo o nombre de materia, por ejemplo 3.1.050", true, true),
+		opt("cod_materia", "Codigo de materia, por ejemplo 3.1.050", true, false),
 		opt("turno", "Turno a buscar", true, false), opt("ofrecimiento", "Tipo de ofrecimiento", true, false),
 		// Required, and with the other required options: which form to search
 		// changes everything, and as an optional it hid behind "more

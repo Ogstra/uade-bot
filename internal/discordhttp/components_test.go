@@ -204,33 +204,6 @@ func TestComponentPauseAndInteractiveEstadoControls(t *testing.T) {
 	}
 }
 
-func TestBuscarAutocompleteMatchesMateriaByNameWithoutAccents(t *testing.T) {
-	d := testDispatcher(t)
-	if _, err := d.DB.Exec(`INSERT INTO materias(codigo,nombre,updated_at) VALUES('3.1.050','ELEMENTOS DE ÁLGEBRA Y GEOMETRÍA',1),('3.4.213','INGENIERÍA DE DATOS II',1)`); err != nil {
-		t.Fatal(err)
-	}
-	autoIn := map[string]any{
-		"type":   4,
-		"member": map[string]any{"user": map[string]any{"id": "owner"}},
-		"data": map[string]any{
-			"name":    "buscar",
-			"options": []map[string]any{{"name": "cod_materia", "value": "algebra", "focused": true}},
-		},
-	}
-	out := dispatchJSON(t, d, autoIn)
-	if out.Type != 8 {
-		t.Fatalf("type = %d, want 8", out.Type)
-	}
-	choices, _ := out.Data.(map[string]any)["choices"].([]any)
-	if len(choices) != 1 {
-		t.Fatalf("choices = %#v, want 1 match", choices)
-	}
-	choice := choices[0].(map[string]any)
-	if choice["value"] != "3.1.050" || !strings.Contains(choice["name"].(string), "ÁLGEBRA") {
-		t.Fatalf("choice = %#v", choice)
-	}
-}
-
 func TestComponentSilenciarJobChecksOwnershipAndCallsCallback(t *testing.T) {
 	d := testDispatcher(t)
 	id := seedComponentJob(t, d, "owner", "ch", "Algoritmos")

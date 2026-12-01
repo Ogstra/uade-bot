@@ -1424,38 +1424,6 @@ func (d CommandDispatcher) autocomplete(ctx context.Context, userID string, in I
 	}
 	choices := []any{}
 	for _, option := range in.Data.Options {
-		if option.Name == "cod_materia" && (option.Focused || in.Data.Name == "buscar") {
-			queryText := foldSearchText(fmt.Sprint(option.Value))
-			if option.Value == nil {
-				queryText = ""
-			}
-			rows, err := d.DB.QueryContext(ctx, `SELECT codigo, nombre FROM materias ORDER BY codigo`)
-			if err != nil {
-				return InteractionResponse{}, err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var codigo, nombre string
-				if err = rows.Scan(&codigo, &nombre); err != nil {
-					return InteractionResponse{}, err
-				}
-				if queryText != "" {
-					haystack := foldSearchText(codigo + " " + nombre)
-					if !strings.Contains(haystack, queryText) {
-						continue
-					}
-				}
-				label := codigo
-				if strings.TrimSpace(nombre) != "" {
-					label = codigo + " - " + strings.TrimSpace(nombre)
-				}
-				choices = append(choices, map[string]any{"name": truncateChoiceName(label), "value": codigo})
-				if len(choices) >= 25 {
-					break
-				}
-			}
-			return InteractionResponse{Type: 8, Data: map[string]any{"choices": choices}}, rows.Err()
-		}
 		if option.Name == "usuario" {
 			rows, err := d.DB.QueryContext(ctx, `SELECT discord_user_id FROM users ORDER BY discord_user_id LIMIT 25`)
 			if err != nil {
@@ -1549,15 +1517,6 @@ func truncateChoiceName(value string) string {
 		return value
 	}
 	return string([]rune(value)[:99]) + "…"
-}
-
-// foldSearchText lowercases and strips common Spanish diacritics so typing
-// "algebra" or "programacion" matches "ÁLGEBRA" and "PROGRAMACIÓN".
-func foldSearchText(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	return strings.NewReplacer(
-		"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u",
-	).Replace(s)
 }
 
 func (d CommandDispatcher) logCommand(ctx context.Context, userID, name, guild string) error {
