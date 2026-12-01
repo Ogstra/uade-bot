@@ -776,8 +776,8 @@ func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) 
 		t.Fatalf("initial count=%d last=%+v", notifier.count(), notifier.last())
 	}
 
-	// 2. +1m (< 2m interval) -> no reminder.
-	clock.now = now.Add(time.Minute)
+	// 2. +30s (< 1m interval) -> no reminder.
+	clock.now = now.Add(30 * time.Second)
 	if err := s.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -785,8 +785,8 @@ func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) 
 		t.Fatalf("premature reminder sent: count=%d", notifier.count())
 	}
 
-	// 3. +2m -> reminder 1/5.
-	clock.now = now.Add(2 * time.Minute)
+	// 3. +1m -> reminder 1/180.
+	clock.now = now.Add(time.Minute)
 	if err := s.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +800,7 @@ func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) 
 
 	// 4. Silence stops further reminders for the same vacancy state.
 	s.SilenceJob("1")
-	clock.now = now.Add(4 * time.Minute)
+	clock.now = now.Add(2 * time.Minute)
 	if err := s.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -808,9 +808,9 @@ func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) 
 		t.Fatalf("silenced job still sent reminder: count=%d", notifier.count())
 	}
 
-	// 5. Cupos drop resets silence, notifies update, and restarts reminder cap up to 5.
+	// 5. Cupos drop resets silence, notifies update, and restarts reminder cap up to 180.
 	current.Vacancies[0].Cupos = 2
-	clock.now = now.Add(5 * time.Minute)
+	clock.now = now.Add(3 * time.Minute)
 	if err := s.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -819,7 +819,7 @@ func TestInsistentModeRepeatsRespectsCapSilencesAndResetsOnChange(t *testing.T) 
 	}
 
 	for i := 1; i <= MaxInsistentReminders+2; i++ {
-		clock.now = now.Add(time.Duration(5+i*2) * time.Minute)
+		clock.now = now.Add(time.Duration(3+i) * time.Minute)
 		if err := s.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}

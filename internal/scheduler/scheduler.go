@@ -53,8 +53,8 @@ type Outcome struct {
 const (
 	NotifyModeChanges       = "cambios"
 	NotifyModeInsistent     = "insistente"
-	InsistentRepeatInterval = 2 * time.Minute
-	MaxInsistentReminders   = 5
+	InsistentRepeatInterval = time.Minute
+	MaxInsistentReminders   = 180
 )
 
 type Job struct {
@@ -744,6 +744,11 @@ func (s *Scheduler) dispatchVacancy(ctx context.Context, job Job, outcome Outcom
 			s.insistent[job.ID] = st
 		}
 		s.mu.Unlock()
+		if s.store != nil {
+			if err = s.store.CommitNotificationDelivery(ctx, job.ID, deliveryKey, prior); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if s.notifier == nil {

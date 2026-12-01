@@ -45,7 +45,7 @@ func GlobalCommands() []globalCommand {
 	buscar[1]["choices"] = []map[string]string{{"name": "Mañana", "value": "Mañana"}, {"name": "Tarde", "value": "Tarde"}, {"name": "Noche", "value": "Noche"}, {"name": "Intensivo", "value": "Intensivo"}, {"name": "Online", "value": "Online"}}
 	buscar[2]["choices"] = []map[string]string{{"name": "Curricular", "value": "curricular"}, {"name": "Optativa", "value": "optativa"}}
 	buscar[3]["choices"] = []map[string]string{{"name": "Asignaturas del cuatrimestre", "value": "cuatrimestre"}, {"name": "Asignaturas de verano", "value": "verano"}, {"name": "MRI - Cursos Regulares Intensivos", "value": "mri"}}
-	buscar[7]["choices"] = []map[string]string{{"name": "Por cambio de cupos (normal)", "value": "cambios"}, {"name": "Insistente (repite cada 2 min hasta silenciar)", "value": "insistente"}}
+	buscar[7]["choices"] = []map[string]string{{"name": "Por cambio de cupos (normal)", "value": "cambios"}, {"name": "Insistente (repite cada 1 min hasta 3 hs o silenciar)", "value": "insistente"}}
 	job := func(description string) []commandOption {
 		return []commandOption{opt("busqueda", description, true, true)}
 	}
